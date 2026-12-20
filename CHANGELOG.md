@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
+Task 10: discovery, security headers and accessibility (Release A).
+
 ### Added
 - Discovery: `sitemap.xml` (canonical public marketing routes plus eligible published placements, built per request), `robots.txt` (always disallows `/admin`, `/api`, `/login`; outside production disallows everything and names no sitemap), per-page unique title, description and canonical, Open Graph and Twitter tags, and an `X-Robots-Tag: noindex, nofollow` header outside production.
 - Open Graph image generated at build time with `next/og` from the approved `keryx-stacked-for-dark.svg` logo (no new dependency, no text).
@@ -14,9 +18,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Unit, integration and Playwright coverage for the builders, the sitemap eligibility and the preview-mode responses.
 
 - Security headers and CSP (`src/lib/security-headers.ts`): CSP with Turnstile allowances, nosniff, Referrer-Policy, Permissions-Policy, X-Frame-Options, COOP, HSTS in production only, and `private, no-store` on `/admin`, `/login`, `/api/v1/admin`, `/api/auth` and `/api/cron`.
+- Accessibility coverage: axe over every public, form and admin route, keyboard-only form submission, skip link, mobile menu Escape and focus return, target size and reduced motion checks, and a brand token contrast unit test.
+- Synthetic screenshots of the 404 and root error pages at 360 and 1440 under `docs/screenshots`.
 - Playwright CSP-violation, header and client-bundle leak tests, an admin log PII integration test, an export-truncation notice and CSV download link on the admin leads page, and `security:audit` and `security:secrets` scripts.
 
 ### Changed
+- Deep teal is now `#087A76` (was `#087D79`): teal text on cream measured 4.49:1, now 4.67:1; white on teal is 5.18:1. Logo files are unchanged.
+- The lead form honeypot input is named `fld_q7` (id `f-trap`), neutral and non-semantic; the API field stays `honeypot`.
+- Placement photos use `loading="lazy"` and `decoding="async"`.
 - Zod runs without code generation in the browser form bundle so the CSP needs no `'unsafe-eval'`.
 - Default title is now "Keryx | Wall & Digital Screen Advertising in Greater Accra". The site origin is validated as https in production wherever metadata is built.
 
