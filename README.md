@@ -30,3 +30,16 @@ Build a high-quality public website that turns interest in Keryx's wall and indo
 | .env.example | Variable names and safe placeholders, not secrets |
 
 All descriptions are proposed implementation decisions until approved by the founder. The current official source documents take priority over older GTM expansion assumptions; Release A is intentionally narrower than the first-live-campaign system. The principles and requirements remain authoritative even when a library version changes; record any necessary substitution in an architecture decision record (ADR), not a silent rewrite.
+
+## Local setup (current state)
+Prerequisites: Node 22 (see `.nvmrc`; Node 24 also runs locally with an engines warning) and pnpm 12 (`packageManager` in `package.json`).
+
+```bash
+pnpm install --frozen-lockfile
+cp .env.example .env.local   # no secrets are needed to build or run the placeholder page
+pnpm dev
+```
+
+Scripts that exist: `dev`, `build`, `start`, `lint`, `typecheck`, `test` (Vitest unit tests).
+
+Not built yet: database and migrations, auth, lead forms, admin, notifications, integration and Playwright tests. The only page is a pre-launch placeholder, and the site is `noindex` unless `APP_ENV=production`. Stack versions and directory boundaries are recorded in `docs/adr/0001-stack-versions-and-directory-boundaries.md`.

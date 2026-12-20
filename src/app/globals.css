@@ -1,0 +1,19 @@
+@import "tailwindcss";
+@import "../../public/brand/brand.css";
+
+:root {
+  --keryx-heading-font: var(--font-space-grotesk), "Space Grotesk", sans-serif;
+  --keryx-body-font: var(--font-inter), "Inter", system-ui, sans-serif;
+}
+
+body {
+  background: var(--keryx-background);
+  color: var(--keryx-foreground);
+  font-family: var(--keryx-body-font);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--keryx-heading-font);
+}

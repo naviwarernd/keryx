@@ -1,0 +1,127 @@
+import "server-only";
+import { z } from "zod";
+
+/**
+ * Server-only environment contract. Names mirror .env.example.
+ * Parsing is lazy (getEnv) so `next build` needs no secrets, and every rule fails closed:
+ * feature flags are true only for the literal string "true".
+ */
+
+export const APP_ENVS = ["development", "preview", "production", "test"] as const;
+export type AppEnv = (typeof APP_ENVS)[number];
+
+const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
+const optionalString = z.preprocess(emptyToUndefined, z.string().min(1).optional());
+const optionalUrl = z.preprocess(emptyToUndefined, z.url().optional());
+const flag = z.preprocess((value) => value === "true", z.boolean());
+
+// Cloudflare documents dummy Turnstile keys that start with 1x/2x/3x followed by zeros.
+export const TURNSTILE_TEST_KEY = /^[123]x0{10,}/;
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.preprocess(emptyToUndefined, z.enum(["development", "production", "test"]).optional()),
+    APP_ENV: z.preprocess(emptyToUndefined, z.enum(APP_ENVS).default("development")),
+    APP_URL: z.preprocess(emptyToUndefined, z.url().default("http://localhost:3000")),
+    NEXT_PUBLIC_SITE_URL: z.preprocess(emptyToUndefined, z.url().default("http://localhost:3000")),
+    DATABASE_URL: optionalString,
+    DATABASE_MIGRATION_URL: optionalString,
+    BETTER_AUTH_SECRET: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
+    BETTER_AUTH_URL: optionalUrl,
+    GOOGLE_CLIENT_ID: optionalString,
+    GOOGLE_CLIENT_SECRET: optionalString,
+    EMAIL_MODE: z.preprocess(emptyToUndefined, z.enum(["log", "resend"]).default("log")),
+    RESEND_API_KEY: optionalString,
+    EMAIL_FROM: optionalString,
+    LEAD_NOTIFICATION_TO: optionalString,
+    ENABLE_PUBLIC_LEADS: flag,
+    ENABLE_PUBLIC_INVENTORY: flag,
+    ENABLE_PILOT_PORTAL: flag,
+    TURNSTILE_SECRET_KEY: optionalString,
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY: optionalString,
+    RATE_LIMIT_HMAC_SECRET: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
+    CRON_SECRET: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
+    NEXT_PUBLIC_WHATSAPP_NUMBER: z.preprocess(emptyToUndefined, z.string().regex(/^[1-9]\d{7,14}$/).optional()),
+    NEXT_PUBLIC_CONTACT_EMAIL: z.preprocess(emptyToUndefined, z.email().optional()),
+    BLOB_STORE_ID: optionalString,
+    BLOB_READ_WRITE_TOKEN: optionalString,
+    BLOB_WEBHOOK_PUBLIC_KEY: optionalString,
+  })
+  .superRefine((env, ctx) => {
+    const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    const production = env.APP_ENV === "production";
+
+    // Release A has no advertiser portal.
+    if (env.ENABLE_PILOT_PORTAL) fail("ENABLE_PILOT_PORTAL", "must be false in Release A");
+
+    if (production) {
+      if (!env.APP_URL.startsWith("https://")) fail("APP_URL", "must be https in production");
+      if (!env.NEXT_PUBLIC_SITE_URL.startsWith("https://")) fail("NEXT_PUBLIC_SITE_URL", "must be https in production");
+      if (env.EMAIL_MODE === "log") fail("EMAIL_MODE", "log mode is not allowed in production");
+      if (
+        (env.TURNSTILE_SECRET_KEY && TURNSTILE_TEST_KEY.test(env.TURNSTILE_SECRET_KEY)) ||
+        (env.NEXT_PUBLIC_TURNSTILE_SITE_KEY && TURNSTILE_TEST_KEY.test(env.NEXT_PUBLIC_TURNSTILE_SITE_KEY))
+      ) {
+        fail("TURNSTILE_SECRET_KEY", "Turnstile test keys are not allowed in production");
+      }
+    }
+
+    if (env.ENABLE_PUBLIC_LEADS) {
+      const required = [
+        "DATABASE_URL",
+        "TURNSTILE_SECRET_KEY",
+        "NEXT_PUBLIC_TURNSTILE_SITE_KEY",
+        "RATE_LIMIT_HMAC_SECRET",
+      ] as const;
+      for (const name of required) {
+        if (!env[name]) fail(name, "required when ENABLE_PUBLIC_LEADS=true");
+      }
+      if (env.BETTER_AUTH_SECRET && env.RATE_LIMIT_HMAC_SECRET === env.BETTER_AUTH_SECRET) {
+        fail("RATE_LIMIT_HMAC_SECRET", "must differ from BETTER_AUTH_SECRET");
+      }
+      if (env.EMAIL_MODE === "resend") {
+        for (const name of ["RESEND_API_KEY", "EMAIL_FROM", "LEAD_NOTIFICATION_TO"] as const) {
+          if (!env[name]) fail(name, "required when EMAIL_MODE=resend and ENABLE_PUBLIC_LEADS=true");
+        }
+      }
+    }
+
+    if (env.ENABLE_PUBLIC_INVENTORY && !env.DATABASE_URL) {
+      fail("DATABASE_URL", "required when ENABLE_PUBLIC_INVENTORY=true");
+    }
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Thrown with variable names and rule messages only, never values. */
+export class EnvError extends Error {
+  constructor(readonly issues: string[]) {
+    super(`Invalid environment configuration: ${issues.join("; ")}`);
+    this.name = "EnvError";
+  }
+}
+
+export function parseEnv(source: Record<string, string | undefined>): Env {
+  const result = envSchema.safeParse(source);
+  if (!result.success) {
+    throw new EnvError(result.error.issues.map((issue) => `${issue.path.join(".") || "env"}: ${issue.message}`));
+  }
+  return result.data;
+}
+
+let cached: Env | undefined;
+
+/** Lazily parses process.env once. Call at request time, not at module load. */
+export function getEnv(): Env {
+  cached ??= parseEnv(process.env);
+  return cached;
+}
+
+/** Cheap APP_ENV read for code that must not depend on the full contract (for example, metadata). */
+export function getAppEnv(): AppEnv {
+  const value = process.env.APP_ENV;
+  if (value === undefined || value === "") return "development";
+  const parsed = z.enum(APP_ENVS).safeParse(value);
+  if (!parsed.success) throw new EnvError(["APP_ENV: must be one of " + APP_ENVS.join(", ")]);
+  return parsed.data;
+}
