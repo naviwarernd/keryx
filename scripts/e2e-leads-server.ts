@@ -12,7 +12,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,8 +22,13 @@ import { runMigrations } from "../src/db/migrate";
 
 const WRAPPED = "KERYX_E2E_USERNS";
 const PORT = Number(process.env.E2E_LEADS_PORT ?? 3101);
-const DIST_DIR = ".next-e2e-leads";
-const DB_INFO_FILE = ".e2e-leads-db.json";
+// scripts/e2e-catalog-server.ts reuses this file with its own port, build folder, info file and inventory flag.
+const DIST_DIR = process.env.E2E_DIST_DIR ?? ".next-e2e-leads";
+const DB_INFO_FILE = process.env.E2E_DB_INFO_FILE ?? ".e2e-leads-db.json";
+const INVENTORY = process.env.E2E_ENABLE_INVENTORY === "true" ? "true" : "false";
+// A tiny synthetic image so publication can verify a photo file. Gitignored, removed on shutdown.
+const FIXTURE_PHOTO = join("public", "placements", "e2e-fixture.png");
+const FIXTURE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -55,6 +60,7 @@ async function main(): Promise<void> {
     state.server?.kill("SIGTERM");
     for (const cleanup of cleanups.reverse()) await Promise.resolve(cleanup()).catch(() => undefined);
     rmSync(DB_INFO_FILE, { force: true });
+    rmSync(FIXTURE_PHOTO, { force: true });
     process.exit(code);
   };
   process.on("SIGTERM", () => void shutdown(0));
@@ -102,7 +108,7 @@ async function main(): Promise<void> {
     NEXT_PUBLIC_SITE_URL: origin,
     DATABASE_URL: databaseUrl,
     ENABLE_PUBLIC_LEADS: "true",
-    ENABLE_PUBLIC_INVENTORY: "false",
+    ENABLE_PUBLIC_INVENTORY: INVENTORY,
     EMAIL_MODE: "log",
     // Cloudflare documented dummy keys: always-pass secret, test site key. Offline adapter only.
     TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
@@ -113,6 +119,8 @@ async function main(): Promise<void> {
     // Throwaway, local only. No Google client: sign-in is never attempted, specs seed sessions instead.
     BETTER_AUTH_SECRET: authSecret,
   };
+  mkdirSync(join("public", "placements"), { recursive: true });
+  writeFileSync(FIXTURE_PHOTO, Buffer.from(FIXTURE_PNG, "base64"));
   const next = join("node_modules", "next", "dist", "bin", "next");
   if ((await run([next, "build"], env)) !== 0) return void (await shutdown(1));
   writeFileSync(DB_INFO_FILE, JSON.stringify({ databaseUrl, origin, authSecret }));
