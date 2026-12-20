@@ -6,13 +6,15 @@ import { usePathname } from "next/navigation";
 const ITEMS = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/leads", label: "Leads" },
+  { href: "/admin/locations", label: "Locations" },
+  { href: "/admin/settings", label: "Settings" },
 ] as const;
 
 export function AdminNav() {
   const pathname = usePathname();
   return (
     <nav aria-label="Admin">
-      <ul className="flex gap-2 lg:flex-col">
+      <ul className="flex flex-wrap gap-2 lg:flex-col">
         {ITEMS.map((item) => {
           const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
           return (

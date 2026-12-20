@@ -41,14 +41,14 @@ test("/login renders staff-only copy, noindex, and passes axe", async ({ page })
   expect(results.violations).toEqual([]);
 });
 
-test("staff sees the admin page with identity, honest copy, only Overview and Leads in the nav, then signs out", async ({ page, context }) => {
+test("staff sees the admin page with identity, honest copy, Overview, Leads, Locations and Settings in the nav, then signs out", async ({ page, context }) => {
   const seeded = await signedIn(context, "staff");
   const response = await page.goto("/admin");
   expect(response?.headers()["cache-control"]).toContain("no-store");
   await expect(page.locator("h1")).toHaveText("Overview");
   await expect(page.getByText(seeded.email)).toBeVisible();
   const nav = page.getByRole("navigation", { name: "Admin" });
-  await expect(nav.getByRole("link")).toHaveText(["Overview", "Leads"]);
+  await expect(nav.getByRole("link")).toHaveText(["Overview", "Leads", "Locations", "Settings"]);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
   await expect(page.getByRole("banner").getByRole("link", { name: /admin|login/i })).toHaveCount(0);
   const results = await new AxeBuilder({ page }).analyze();

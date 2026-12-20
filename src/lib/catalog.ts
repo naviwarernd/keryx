@@ -274,3 +274,13 @@ export async function findPublicPlacementBySlug(slug: string, deps: { inventoryE
     return null;
   }
 }
+
+export async function listPublicAreas(deps: { inventoryEnabled?: boolean; now?: Date } = {}): Promise<string[]> {
+  if (!(deps.inventoryEnabled ?? isPublicInventoryEnabled())) return [];
+  try {
+    return await queryCatalogAreas(getDb(), deps.now ?? new Date());
+  } catch (error) {
+    console.error("Public areas load failed", error instanceof Error ? error.name : "unknown error");
+    return [];
+  }
+}
