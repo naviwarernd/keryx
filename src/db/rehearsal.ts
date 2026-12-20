@@ -143,7 +143,10 @@ export function dumpAndRestore(sourceUrl: string, targetUrl: string): boolean {
   const file = join(dir, "backup.dump");
   try {
     runTool(dump, ["--format=custom", "--no-owner", "--no-privileges", `--file=${file}`], sourceUrl);
-    runTool(restore, ["--no-owner", "--no-privileges", "--exit-on-error", file], targetUrl);
+    // pg_restore ignores PGDATABASE; without --dbname it prints a script instead of restoring.
+    // Only the database name is passed as an argument. Host, user and password stay in PG* variables.
+    const targetDb = decodeURIComponent(new URL(targetUrl).pathname.slice(1));
+    runTool(restore, ["--no-owner", "--no-privileges", "--exit-on-error", `--dbname=${targetDb}`, file], targetUrl);
     return true;
   } finally {
     rmSync(dir, { recursive: true, force: true });

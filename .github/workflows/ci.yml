@@ -47,6 +47,18 @@ jobs:
       - name: Enable pnpm via corepack
         run: corepack enable
 
+      # pg_dump refuses to dump a server newer than itself. Install the PGDG 17 client only when
+      # the runner's pg_dump is older than the postgres:17 service.
+      - name: Ensure PostgreSQL 17 client tools
+        run: |
+          current="$(pg_dump --version 2>/dev/null | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+          if [ -z "$current" ] || [ "$current" -lt 17 ]; then
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+            sudo apt-get install -y --no-install-recommends postgresql-client-17
+            echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          fi
+          /usr/lib/postgresql/17/bin/pg_dump --version 2>/dev/null || pg_dump --version
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 

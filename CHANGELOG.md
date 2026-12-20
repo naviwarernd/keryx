@@ -23,6 +23,9 @@ Task 11: preview readiness, repository side (Release A). Deployment is pending t
 ### Changed
 - `APP_ENV=preview` now rejects `EMAIL_MODE=resend` (previews never send live email).
 
+### Fixed
+- Backup and restore rehearsal: `pg_restore` was called without `--dbname` (it does not read `PGDATABASE`), so CI failed with "one of -d/--dbname and -f/--file must be specified". It now restores with `--dbname=<target database name>`; credentials stay in `PG*` variables. CI installs `postgresql-client-17` only when the runner's `pg_dump` is older than 17, because `pg_dump` refuses a newer server.
+
 ### Known gaps
 - Fixed an unhandled pg `57P01` error that made `pnpm test:integration` exit 1 on about 2 of 3 runs: scratch-database and migration pools now have error listeners. 8 consecutive runs pass.
 - Backup and restore is not verified (`pg_dump` and `pg_restore` are unavailable here). CI, Neon, Vercel, Resend, Google and live Turnstile were not exercised.
