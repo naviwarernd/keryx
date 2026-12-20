@@ -48,7 +48,7 @@ export default async function LocationDetail({ params }: Params) {
           <div>
             {p.photoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={p.photoUrl} alt={`${p.title}, ${p.area}`} className="h-auto w-full rounded-lg border border-midnight/15" />
+              <img src={p.photoUrl} loading="lazy" decoding="async" alt={`${p.title}, ${p.area}`} className="h-auto w-full rounded-lg border border-midnight/15" />
             ) : null}
             {p.summary ? <p className="mt-6 text-lg">{p.summary}</p> : null}
             {p.publicAddress ? <p className="mt-4">{p.publicAddress}</p> : null}
