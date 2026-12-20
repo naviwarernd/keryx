@@ -8,6 +8,7 @@ import { getDb } from "@/db/client";
 import { DRAFT_ROBOTS } from "@/lib/seo";
 import { AdminError } from "@/modules/admin/errors";
 import { getLead } from "@/modules/leads/admin-service";
+import { markStuck } from "@/modules/notifications/admin-service";
 import { allowedTargets } from "@/modules/leads/transitions";
 import { addNoteAction, assignAction, changeStateAction, followUpAction, retryOutboxAction } from "../actions";
 
@@ -23,7 +24,7 @@ const NOTICES: Record<string, string> = {
   followup: "Follow-up date saved.",
   "followup-cleared": "Follow-up date cleared.",
   note: "Note added.",
-  retried: "Notification re-queued. Nothing is sent until the notification worker is connected.",
+  retried: "Notification re-queued. A delivery attempt was made; check the status below.",
 };
 const ERRORS: Record<string, string> = {
   VERSION_CONFLICT: "This lead changed since you opened it. The page now shows the latest version; check it and try again.",
@@ -56,6 +57,8 @@ function describe(action: string, metadata: unknown): string {
   }
   return base;
 }
+
+const statusWord = (state: string) => (state === "SENT" ? "Sent" : state === "FAILED" ? "Failed" : state === "PROCESSING" ? "Sending" : "Pending");
 
 function Field({ name, children }: { name: string; children: React.ReactNode }) {
   return (
@@ -230,13 +233,19 @@ export default async function LeadDetailPage({ params, searchParams }: { params:
           <p>No notifications are recorded for this lead.</p>
         ) : (
           <ul className="space-y-3">
-            {notifications.map((n) => (
+            {markStuck(notifications).map((n) => (
               <li key={n.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-midnight/15 pt-3">
-                <p className="break-words">
-                  {n.kind} to {n.recipientType.toLowerCase()}: <strong>{n.state}</strong>, {n.attemptCount} attempt{n.attemptCount === 1 ? "" : "s"}
-                  {n.lastErrorCode ? `, last error ${n.lastErrorCode}` : ""}
-                </p>
-                {n.state === "FAILED" ? (
+                <div className="break-words">
+                  <p>
+                    {n.kind} to {n.recipientType.toLowerCase()}: <strong>{statusWord(n.state)}</strong>
+                  </p>
+                  <p className="text-sm">
+                    {n.attemptCount} attempt{n.attemptCount === 1 ? "" : "s"}
+                    {n.state === "PENDING" || n.state === "PROCESSING" ? `, next attempt ${formatDateTime(n.nextAttemptAt)}` : ""}
+                    {n.lastErrorCode ? `, last error ${n.lastErrorCode}` : ""}
+                  </p>
+                </div>
+                {n.state === "FAILED" || n.stuck ? (
                   <form action={retryOutboxAction}>
                     <input type="hidden" name="leadId" value={lead.id} />
                     <input type="hidden" name="outboxId" value={n.id} />
@@ -247,7 +256,7 @@ export default async function LeadDetailPage({ params, searchParams }: { params:
             ))}
           </ul>
         )}
-        <p className="mt-3 text-sm">Retrying re-queues the notification. Email delivery is not connected yet, so nothing is sent.</p>
+        <p className="mt-3 text-sm">Failed or stuck notifications can be retried. Email addresses are never shown here.</p>
       </section>
 
       <section aria-labelledby="timeline-heading" className={panelClass}>

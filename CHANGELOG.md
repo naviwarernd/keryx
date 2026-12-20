@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
+Task 9: notifications (Release A).
+
+### Added
+- Resend email adapter and a log adapter, owner and visitor transactional templates, and an outbox worker with leases, bounded retry with backoff, and a provider idempotency key. Request-triggered delivery after a lead commits never fails the submission.
+- Optional secured `GET /api/cron/outbox` (404 unless `CRON_SECRET` is set, bearer check, bounded batch).
+- Admin visibility: notification status, attempts and next attempt on the lead page, an email indicator in the leads list, overview counters with a pending over 30 minutes alert, and an `/admin/outbox` page with status filter and manual retry. No email addresses or message text are shown.
+- Playwright coverage with axe in `tests/e2e/leads/notifications.spec.ts` and synthetic screenshots `docs/screenshots/admin-notifications-*.png` and `admin-outbox-*.png`.
+- README, docs/03, docs/04 and docs/06 describe `EMAIL_MODE`, `RESEND_API_KEY`, `EMAIL_FROM`, `LEAD_NOTIFICATION_TO`, `CRON_SECRET` and founder setup steps.
+
+### Changed
+- Admin navigation gains Outbox. Admin empty-state screenshots were recaptured for the new nav.
+
+### Known limits
+- The Resend adapter was tested only with mocked HTTP. No real email was sent and no Resend account was used. Verify with one real lead after setup.
+- No cron schedule is committed; Hobby plans allow only daily cron.
+
 ## [0.8.0] - 2026-12-21
 
 Task 8: catalog manager (Release A).

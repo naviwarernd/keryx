@@ -130,11 +130,11 @@ test("failed notifications can be re-queued from the lead page", async ({ page, 
   await signedIn(context, "staff");
   const l = await insertLead({ name: "Outbox Synthetic" });
   await db().query(
-    "insert into outbox (event_key, kind, resource_id, recipient_type, state, attempt_count, last_error_code) values ($1, 'lead.confirmation', $2, 'LEAD', 'FAILED', 3, 'SMTP_TIMEOUT')",
+    "insert into outbox (event_key, kind, resource_id, recipient_type, state, attempt_count, last_error_code) values ($1, 'LEAD_ACK', $2, 'VISITOR', 'FAILED', 3, 'PROVIDER_5XX')",
     [`e2e-${l.id}`, l.id],
   );
   await page.goto(`/admin/leads/${l.id}`);
-  await expect(page.getByText(/FAILED/)).toBeVisible();
+  await expect(page.getByText("Failed", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByRole("status")).toContainText("Notification re-queued");
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
