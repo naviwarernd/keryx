@@ -6,16 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Fixed
-- Lead honeypot: a non-string or over-500-character value is no longer coerced to "absent". Any present non-empty value is treated as spam (generic 422, nothing stored). Regression tests added.
+## [0.5.0] - 2026-12-20
+
+Task 5: public forms (Release A). Forms are live only when `ENABLE_PUBLIC_LEADS` is exactly `true`.
+
+### Added
+- `/request-quote` is the advertiser form; `/partners` carries the partner (HOST) enquiry form in a new "Tell us about your wall or venue" section (`#enquire`). Server pages with one small client component (`src/components/forms/LeadForm.tsx`).
+- Client and server validation with the same Zod schema (`src/modules/leads/schema.ts`). Enum constants moved to the client-safe `src/modules/leads/constants.ts` (re-exported by `src/db/schema/leads.ts`) so no drizzle or pg code reaches the browser.
+- Accessibility: labels, inline errors with `aria-invalid` and `aria-describedby`, an error summary that takes focus on every failed submit, disabled pending state with `aria-busy`, 48px targets, autocomplete attributes, honeypot hidden from assistive technology and keyboard, separate unchecked marketing opt-in, privacy acknowledgement linking to `/privacy` (draft).
+- Idempotency-Key from `crypto.randomUUID`, kept in `sessionStorage`. Retries after a timeout, network failure, 422, 429 or 503 reuse it; success, a 409 or a changed payload gets a new one. After any non-201 the Turnstile widget is reset (single-use tokens) while the key is kept.
+- Turnstile renders (and its script loads) only on the two form pages and only when `NEXT_PUBLIC_TURNSTILE_SITE_KEY` is set. A Cloudflare dummy site key outside production uses the offline test adapter with the documented test token and loads nothing.
+- Responses: success only on a 201 with a well-formed `KX-` reference from the server; 422 field errors, generic 422 (honeypot), 429 with Retry-After text, 503, 409 and network failure are mapped. Copy never says booked, confirmed or reserved and promises no response time.
+- Query preselection: `format` (WALL, SCREEN, BOTH, UNSURE) and `placement` (public slug, only when inventory is enabled and the placement is eligible). `PublicPlacement` now includes `id`, which the form submits as `placementId`.
+- UTM capture from `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` only, values up to 100 characters of `A-Za-z0-9._~+- `. `document.referrer` is never read.
+- Tests: Vitest for form helpers; Playwright for both forms (DB row counts, KX reference, validation focus, honeypot, same-key retry, 429, UTM, axe) and direct API cases against a leads-enabled build with its own disposable PostgreSQL (`scripts/e2e-leads-server.ts`, project `chromium-leads` on port 3101); disabled-mode spec on the existing flags-off build. Form screenshots in `docs/screenshots/`.
 
 ### Changed
+- Disabled mode keeps the "Enquiries are not open yet" copy and shows verified contact options only when configured. Leads also stay closed if the Turnstile site key is missing, or a dummy key is used in production.
+- `/contact` button and `/privacy` draft text no longer say enquiries are closed when the flag is on. `/request-quote`, `/partners` and `/contact` render per request.
+- `next.config.ts` honours `NEXT_DIST_DIR` (used only by the e2e leads build).
+
+### Fixed
+- Lead honeypot: a non-string or over-500-character value is no longer coerced to "absent". Any present non-empty value is treated as spam (generic 422, nothing stored). Regression tests added.
 - Rate limiting buckets IPv6 sources by their /64 prefix so one subscriber cannot rotate addresses to avoid the limit.
 
+### Decisions
+- Partner form lives on `/partners` instead of a new route: the page already existed, its old "Become a host" button pointed at the quote page, and one page avoids another placeholder.
+- UTM `term` and `content` are validated in the browser but not sent: the schema and `lead` table store only source, medium and campaign, so extending them would need a migration for data nobody reads yet.
+- The end date field is the schema's exclusive end ("first day after your campaign finishes").
+- Client validation also reports the missing contact and area rules in the same pass, because Zod skips cross-field rules while a field type check fails.
+- The submit button stays disabled until hydration so a native submit cannot put details in the URL.
+- Rejected, invalid and replayed requests count toward 5 per 15 minutes. E2E tests give each test its own `x-real-ip` bucket (trusted by the service by design).
+
 ### Notes
-- Deployment assumption: `x-vercel-forwarded-for` and `x-real-ip` are trusted without a config gate. This is safe only on Vercel, which overwrites them. On any other host a client can rotate them and bypass the rate limit, so deploy on Vercel only or strip both headers at the proxy.
-- Rate limit counts every request that reaches it, including 422 validation failures and idempotent replays (5 per 15 minutes). The Task 5 form should expect 429 after repeated corrections.
-- For Task 5: Turnstile tokens are single use and are consumed before the database write. After any non-201 response (422 stale placement, 503 database error, 429) the form must reset the Turnstile widget and obtain a fresh token before retrying, keeping the same Idempotency-Key.
+- Contact options with `NEXT_PUBLIC_CONTACT_EMAIL`/`WHATSAPP` set in disabled mode are not covered by e2e (values are inlined at build time); `ContactOptions` is unchanged.
+- No CSP or security headers exist yet; Task 10 owns them and must allow `challenges.cloudflare.com` for Turnstile.
 
 ## [0.4.0] - 2026-12-20
 

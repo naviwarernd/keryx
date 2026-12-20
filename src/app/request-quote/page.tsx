@@ -1,14 +1,50 @@
 import type { Metadata } from "next";
 import { ContactOptions } from "@/components/ContactOptions";
+import { LeadForm } from "@/components/forms/LeadForm";
 import { PageHeader, Section } from "@/components/ui";
+import { getPublicPlacements } from "@/lib/catalog";
+import { isPublicInventoryEnabled, isPublicLeadsEnabled } from "@/lib/env";
+import { getCaptchaConfig } from "@/modules/leads/captcha-config";
+import { resolvePreselection } from "@/modules/leads/form";
 
 export const metadata: Metadata = {
   title: "Request a quote",
-  description: "Keryx is not accepting enquiries through this website yet.",
+  description: "Tell Keryx about your campaign. Wall and digital screen advertising in Greater Accra.",
 };
 
-// The enquiry form is delivered in a later release and needs privacy readiness first.
-export default function RequestQuote() {
+// Flags and the catalog are read per request, never frozen at build time.
+export const dynamic = "force-dynamic";
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+export default async function RequestQuote({ searchParams }: { searchParams: SearchParams }) {
+  const captcha = isPublicLeadsEnabled() ? getCaptchaConfig() : null;
+  if (!captcha) return <Disabled />;
+
+  const inventoryEnabled = isPublicInventoryEnabled();
+  const placements = inventoryEnabled ? await getPublicPlacements() : [];
+  const preselected = resolvePreselection(await searchParams, placements, inventoryEnabled);
+
+  return (
+    <>
+      <PageHeader
+        title="Request a quote"
+        intro="Tell us about your campaign. This sends us your request. It does not book or reserve anything."
+      />
+      <Section>
+        <LeadForm
+          kind="ADVERTISER"
+          captcha={captcha}
+          initial={preselected}
+          placements={placements.map((p) => ({ id: p.id, title: p.title, area: p.area }))}
+        />
+      </Section>
+    </>
+  );
+}
+
+/** Shown whenever public leads are not exactly "true" (or cannot be completed safely). Never a form, never a success. */
+function Disabled() {
   return (
     <>
       <PageHeader title="Enquiries are not open yet" intro="This website does not accept quote or host requests yet." />

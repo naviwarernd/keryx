@@ -6,6 +6,8 @@ import { isPublicInventoryEnabled } from "@/lib/env";
 
 /** Public read model. Private site fields (internal name, private address and contact) are never selected. */
 export type PublicPlacement = {
+  /** Opaque id the enquiry form submits as `placementId`. Not a private field. */
+  id: string;
   slug: string;
   title: string;
   format: "WALL" | "SCREEN";
@@ -37,6 +39,7 @@ const eligibility = (now: Date) =>
 export async function queryPublicPlacements(db: DbExecutor, now: Date): Promise<PublicPlacement[]> {
   const rows = await db
     .select({
+      id: placement.id,
       slug: placement.publicSlug,
       title: placement.publicTitle,
       format: placement.format,

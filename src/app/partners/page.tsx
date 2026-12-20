@@ -1,12 +1,20 @@
 import type { Metadata } from "next";
-import { ButtonLink, PageHeader, Section } from "@/components/ui";
+import { ContactOptions } from "@/components/ContactOptions";
+import { LeadForm } from "@/components/forms/LeadForm";
+import { PageHeader, Section } from "@/components/ui";
+import { isPublicLeadsEnabled } from "@/lib/env";
+import { getCaptchaConfig } from "@/modules/leads/captcha-config";
 
 export const metadata: Metadata = {
   title: "For property owners and venues",
   description: "Own a suitable wall or host an indoor display? Ask Keryx to evaluate it as a placement.",
 };
 
+// The form and its disabled mode depend on flags read per request.
+export const dynamic = "force-dynamic";
+
 export default function Partners() {
+  const captcha = isPublicLeadsEnabled() ? getCaptchaConfig() : null;
   return (
     <>
       <PageHeader
@@ -27,8 +35,20 @@ export default function Partners() {
         </p>
         <p>We do not ask for title documents or your home address to start a conversation.</p>
       </Section>
-      <Section>
-        <ButtonLink href="/request-quote">Become a host</ButtonLink>
+      <Section id="enquire" title="Tell us about your wall or venue">
+        {captcha ? (
+          <>
+            <p>This sends us your enquiry. It does not start an agreement or guarantee a partnership.</p>
+            <LeadForm kind="HOST" captcha={captcha} />
+          </>
+        ) : (
+          <>
+            <p>
+              Host enquiries are not open yet. No form is available, and nothing you type on this site is sent to us.
+            </p>
+            <ContactOptions />
+          </>
+        )}
       </Section>
     </>
   );

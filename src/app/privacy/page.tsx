@@ -15,9 +15,9 @@ export default function Page() {
       <PageHeader title="Privacy (draft)" intro="This is a draft. It has not been reviewed or approved and must not be relied on." />
       <Section>
         <p>
-          At this stage the website does not offer an enquiry form and does not ask you to submit personal information.
-          Before enquiries open, this page will be replaced with a reviewed notice describing what is collected, why, who
-          can see it, how long it is kept and how to contact us about it.
+          The enquiry forms stay closed until this notice has been reviewed and approved. Before they open, this page
+          will be replaced with a reviewed notice describing what is collected, why, who can see it, how long it is
+          kept and how to contact us about it.
         </p>
       </Section>
     </>

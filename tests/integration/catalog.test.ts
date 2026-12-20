@@ -54,7 +54,7 @@ describe("queryPublicPlacements", () => {
 
     const rows = await queryPublicPlacements(database.db, now);
     expect(rows.map((r) => r.slug)).toEqual(["eligible"]);
-    expect(Object.keys(rows[0]!).sort()).toEqual(["area", "city", "format", "slug", "summary", "title"]);
+    expect(Object.keys(rows[0]!).sort()).toEqual(["area", "city", "format", "id", "slug", "summary", "title"]);
     expect(JSON.stringify(rows)).not.toMatch(/PRIVATE/);
   });
 });

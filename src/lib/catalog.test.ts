@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { getPublicPlacements, type PublicPlacement } from "./catalog";
 
 const sample: PublicPlacement = {
+  id: "11111111-1111-4111-8111-111111111111",
   slug: "example",
   title: "Example",
   format: "WALL",
