@@ -8,6 +8,9 @@ const leadsBaseURL = `http://127.0.0.1:${LEADS_PORT}`;
 // Third app: public inventory enabled, own build and own disposable PostgreSQL (scripts/e2e-catalog-server.ts).
 const CATALOG_PORT = Number(process.env.E2E_CATALOG_PORT ?? 3102);
 const catalogBaseURL = `http://127.0.0.1:${CATALOG_PORT}`;
+// Fourth app: APP_ENV=production, flags off, no database (scripts/e2e-production-server.ts). Request API only.
+const PRODUCTION_PORT = Number(process.env.E2E_PRODUCTION_PORT ?? 3103);
+const productionBaseURL = `http://127.0.0.1:${PRODUCTION_PORT}`;
 
 // Optional: use an already installed Chromium (for example in a sandbox that cannot download browsers).
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined;
@@ -23,7 +26,7 @@ export default defineConfig({
     {
       // Flags off, no database: the disabled-mode suite.
       name: "chromium",
-      testIgnore: ["**/leads/**", "**/catalog/**"],
+      testIgnore: ["**/leads/**", "**/catalog/**", "**/production/**"],
       use: { ...devices["Desktop Chrome"], launchOptions: { executablePath } },
     },
     {
@@ -50,6 +53,11 @@ export default defineConfig({
       testMatch: "**/catalog/*.spec.ts",
       dependencies: ["chromium-catalog-empty"],
       use: { ...devices["Desktop Chrome"], baseURL: catalogBaseURL, launchOptions: { executablePath } },
+    },
+    {
+      name: "chromium-production",
+      testMatch: "**/production/*.spec.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: productionBaseURL, launchOptions: { executablePath } },
     },
   ],
   webServer: [{
@@ -80,6 +88,16 @@ export default defineConfig({
   {
     command: "pnpm exec tsx scripts/e2e-catalog-server.ts",
     url: catalogBaseURL,
+    timeout: 360_000,
+    reuseExistingServer: false,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
+    stdout: "pipe",
+    stderr: "pipe",
+  },
+  {
+    command: "pnpm exec tsx scripts/e2e-production-server.ts",
+    // /api/health answers 503 without a database, so readiness is probed on robots.txt.
+    url: `${productionBaseURL}/robots.txt`,
     timeout: 360_000,
     reuseExistingServer: false,
     gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },

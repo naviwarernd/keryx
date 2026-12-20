@@ -103,6 +103,40 @@ describe("production rules", () => {
   });
 });
 
+describe("preview environment", () => {
+  const previewBase = { APP_ENV: "preview", APP_URL: "https://preview.example.test", NEXT_PUBLIC_SITE_URL: "https://preview.example.test" };
+
+  it("allows log email, Turnstile test keys and http origins", () => {
+    const env = parseEnv({ APP_ENV: "preview", APP_URL: "http://preview.example.test", TURNSTILE_SECRET_KEY: TEST_SECRET, NEXT_PUBLIC_TURNSTILE_SITE_KEY: TEST_SITE });
+    expect(selectEmailAdapter(env)).toBe("log");
+    expect(selectAntiSpamAdapter(env)).toBe("test");
+  });
+
+  it("rejects live email delivery in preview", () => {
+    expect(() => parseEnv({ ...previewBase, EMAIL_MODE: "resend", ...emailReady })).toThrow(/EMAIL_MODE/);
+  });
+
+  it("allows public leads in preview with log email and Turnstile test keys", () => {
+    const env = parseEnv({ ...previewBase, ...leadsReady, EMAIL_MODE: "log", TURNSTILE_SECRET_KEY: TEST_SECRET, NEXT_PUBLIC_TURNSTILE_SITE_KEY: TEST_SITE });
+    expect(env.ENABLE_PUBLIC_LEADS).toBe(true);
+  });
+
+  it("allows public leads in preview with non-test Turnstile keys and log email", () => {
+    expect(parseEnv({ ...previewBase, ...leadsReady, EMAIL_MODE: "log" }).ENABLE_PUBLIC_LEADS).toBe(true);
+  });
+
+  it("keeps the pilot portal off", () => {
+    expect(() => parseEnv({ ...previewBase, ENABLE_PILOT_PORTAL: "true" })).toThrow(/ENABLE_PILOT_PORTAL/);
+    expect(parseEnv(previewBase).ENABLE_PILOT_PORTAL).toBe(false);
+  });
+
+  it("production still rejects log mode, test Turnstile keys and http origins", () => {
+    expect(() => parseEnv({ ...productionBase, EMAIL_MODE: "log" })).toThrow(/log mode/);
+    expect(() => parseEnv({ ...productionBase, ...emailReady, TURNSTILE_SECRET_KEY: TEST_SECRET })).toThrow(/Turnstile test keys/);
+    expect(() => parseEnv({ ...productionBase, ...emailReady, APP_URL: "http://example.test" })).toThrow(/APP_URL/);
+  });
+});
+
 describe("adapter guard", () => {
   it("throws for test adapters when APP_ENV=production", () => {
     expect(() => selectEmailAdapter({ APP_ENV: "production", EMAIL_MODE: "log", TURNSTILE_SECRET_KEY: undefined })).toThrow(

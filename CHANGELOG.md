@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-20
+
+Task 11: preview readiness, repository side (Release A). Deployment is pending the founder; nothing was deployed.
+
+### Added
+- `.github/workflows/ci.yml`: lint, typecheck, unit, integration (PostgreSQL service), Playwright, build, dependency audit and secret scan on pull requests and pushes to main. It has not been run yet.
+- `GET /api/health` (no login, `no-store`, noindex, database check only, 503 when the database is down).
+- `pnpm db:seed:preview` with guards: `APP_ENV=preview`, `SEED_CONFIRM_SYNTHETIC=yes` and a database label that matches an allowlisted database name. `pnpm db:seed` still needs `APP_ENV=development`.
+- Admin rate limits: 120 mutations and 10 exports per minute per staff user, 429 with `Retry-After` (skipped when `RATE_LIMIT_HMAC_SECRET` is unset).
+- `.env.preview.example` and `.env.production.example`, and a test that keeps `.env.example` and the env contract in sync.
+- Production-mode Playwright project (`chromium-production`) and a fail-closed spec.
+- Integration tests for a least-privilege database role and for the 0000 to 0001 migration upgrade, plus `pnpm db:rehearse`.
+- `docs/preview-runbook.md`, `docs/release-a-verification.md`, README "Release A status and verification" and a consolidated owner decisions list.
+
+### Changed
+- `APP_ENV=preview` now rejects `EMAIL_MODE=resend` (previews never send live email).
+
+### Fixed
+- Backup and restore rehearsal: `pg_restore` was called without `--dbname` (it does not read `PGDATABASE`), so CI failed with "one of -d/--dbname and -f/--file must be specified". It now restores with `--dbname=<target database name>`; credentials stay in `PG*` variables. CI installs `postgresql-client-17` only when the runner's `pg_dump` is older than 17, because `pg_dump` refuses a newer server.
+
+### Known gaps
+- Fixed an unhandled pg `57P01` error that made `pnpm test:integration` exit 1 on about 2 of 3 runs: scratch-database and migration pools now have error listeners. 8 consecutive runs pass.
+- Backup and restore is not verified (`pg_dump` and `pg_restore` are unavailable here). CI, Neon, Vercel, Resend, Google and live Turnstile were not exercised.
+- `APP_ENV=production` with `EMAIL_MODE=log` still boots (lazy env parsing); `/api/health` and the lead API return 503.
+
 ## [0.10.0] - 2026-12-23
 
 Task 10: discovery, security headers and accessibility (Release A).

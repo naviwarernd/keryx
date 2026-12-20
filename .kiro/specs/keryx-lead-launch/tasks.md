@@ -12,6 +12,7 @@ Do not run B tasks until authorized. Each task must have focused tests, commit-r
 - [ ] 9. Notifications: Resend adapter, outbox lease and bounded retry with provider idempotency, logs without PII, owner/visitor transactional templates only; manual retry, optional secured cron. Test failure and retry. (A5)
 - [ ] 10. Discovery, accessibility and security: sitemap/robots/OG/canonical, actual schema, public/preview gating, CSP/security headers appropriate to Next.js/auth/Turnstile, keyboard and axe review, optimize images/JS. Verify no PII in logs/index, no env client leaks. (A1,A5)
 - [ ] 11. Preview deploy: separate environment and DB, fake credentials/synthetic data, preview protected noindex; no live sends, migration and rollback rehearsal. Run CI lint, typecheck, Vitest, integration, Playwright, production build; record actual output/screenshots. (A1–A5)
+  - Status: repo-side readiness done (v0.11.0), preview deployment pending founder. Box intentionally left unchecked. See `docs/preview-runbook.md` and `docs/release-a-verification.md`.
 - [ ] 12. Founder approval and A1 release: verified contact/brand/domain, privacy/terms/registration readiness, business launch approval, real transactional email setup, Vercel commercial plan and spend alerts, backup restore test, turn gates on after sign-off. Test a real authorized enquiry using test details, remove/mark test record; monitor errors. If not approved, stay private preview; do not auto-publish. (A1–A5)
 
 Start B only after founder explicitly selects it and A is stable. See docs/06 and B requirements.

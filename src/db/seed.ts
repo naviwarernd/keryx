@@ -26,6 +26,64 @@ export function assertSeedAllowed(env: Record<string, string | undefined>): void
   }
 }
 
+const PREVIEW_NAME_ALLOWED = /(preview|test|dev)/i;
+const PREVIEW_NAME_FORBIDDEN = /prod/i;
+
+/** Extracts the database name and host without ever echoing the connection string. */
+function describeDatabase(databaseUrl: string | undefined): { name: string; host: string } | null {
+  if (!databaseUrl) return null;
+  try {
+    const parsed = new URL(databaseUrl);
+    return { name: decodeURIComponent(parsed.pathname.replace(/^\//, "")), host: parsed.hostname };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Guard for the preview seed (db:seed:preview). Every condition must hold, and messages never contain
+ * the connection string:
+ *  - APP_ENV is exactly "preview"
+ *  - SEED_CONFIRM_SYNTHETIC is exactly "yes"
+ *  - an explicit database label is given and equals the database name or host in DATABASE_URL
+ *  - that database name contains "preview", "test" or "dev" and neither the name nor the host contains "prod"
+ */
+export function assertPreviewSeedAllowed(env: Record<string, string | undefined>, databaseLabel: string | undefined): void {
+  if (env.APP_ENV !== "preview") {
+    throw new SeedRefusedError(`Refusing to seed: APP_ENV must be exactly "preview" (got ${env.APP_ENV ? `"${env.APP_ENV}"` : "unset"}).`);
+  }
+  if (env.SEED_CONFIRM_SYNTHETIC !== "yes") {
+    throw new SeedRefusedError('Refusing to seed: set SEED_CONFIRM_SYNTHETIC=yes to confirm the data is synthetic.');
+  }
+  const label = databaseLabel?.trim();
+  if (!label) {
+    throw new SeedRefusedError("Refusing to seed: pass --database-label=<name> (or SEED_DATABASE_LABEL) naming the target database.");
+  }
+  const target = describeDatabase(env.DATABASE_URL);
+  if (!target || !target.name) {
+    throw new SeedRefusedError("Refusing to seed: DATABASE_URL is missing or has no database name.");
+  }
+  if (label !== target.name && label !== target.host) {
+    throw new SeedRefusedError("Refusing to seed: the database label does not match the database name or host in DATABASE_URL.");
+  }
+  if (PREVIEW_NAME_FORBIDDEN.test(target.name) || PREVIEW_NAME_FORBIDDEN.test(target.host) || PREVIEW_NAME_FORBIDDEN.test(label)) {
+    throw new SeedRefusedError('Refusing to seed: the target database name or host contains "prod".');
+  }
+  if (!PREVIEW_NAME_ALLOWED.test(target.name)) {
+    throw new SeedRefusedError('Refusing to seed: the database name must contain "preview", "test" or "dev".');
+  }
+}
+
+/** Reads --database-label=<value> or --database-label <value>, falling back to SEED_DATABASE_LABEL. */
+export function parseDatabaseLabel(argv: readonly string[], env: Record<string, string | undefined>): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg.startsWith("--database-label=")) return arg.slice("--database-label=".length);
+    if (arg === "--database-label") return argv[i + 1];
+  }
+  return env.SEED_DATABASE_LABEL;
+}
+
 export type SeedDb = NodePgDatabase<typeof schema>;
 
 const SYNTHETIC_SITES = [

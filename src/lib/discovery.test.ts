@@ -97,3 +97,13 @@ describe("structured data", () => {
     expect(JSON.parse(out)).toEqual(data);
   });
 });
+
+describe("health route discovery", () => {
+  it("is never in the sitemap and robots disallows /api in every environment", () => {
+    expect(buildSitemap("https://example.test", []).some((e) => e.url.includes("/api"))).toBe(false);
+    for (const env of ["production", "preview", "development"]) {
+      const rules = buildRobots(env, "https://example.test").rules;
+      expect(JSON.stringify(rules)).toContain("/api");
+    }
+  });
+});

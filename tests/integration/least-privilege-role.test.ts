@@ -1,0 +1,161 @@
+import { randomBytes } from "node:crypto";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import * as schema from "../../src/db/schema";
+import { parseEnv } from "../../src/lib/env";
+import { addNote, updateLead } from "../../src/modules/leads/admin-service";
+import { createLead } from "../../src/modules/leads/service";
+import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
+import { insertLead, insertStaff } from "./helpers/fixtures";
+
+/**
+ * The recommended runtime role (see docs/05-deployment-and-qa.md): LOGIN, no ownership, no DDL, and only
+ * SELECT/INSERT/UPDATE/DELETE on the app tables. Without TRIGGER and TRUNCATE privileges and without owning
+ * the tables, the role cannot drop or disable the append-only triggers.
+ */
+const GRANTS = (role: string) => [
+  `REVOKE CREATE ON SCHEMA public FROM PUBLIC`,
+  `GRANT USAGE ON SCHEMA public TO ${role}`,
+  `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role}`,
+];
+
+const ORIGIN = "https://keryx.example";
+const ENV = parseEnv({
+  APP_ENV: "development",
+  APP_URL: ORIGIN,
+  NEXT_PUBLIC_SITE_URL: ORIGIN,
+  DATABASE_URL: "postgres://unused",
+  ENABLE_PUBLIC_LEADS: "true",
+  TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+  RATE_LIMIT_HMAC_SECRET: "r".repeat(40),
+});
+
+let database: TestDatabase;
+let rolePool: Pool;
+const role = `keryx_app_${randomBytes(4).toString("hex")}`;
+const rolePassword = randomBytes(16).toString("hex");
+
+beforeAll(async () => {
+  database = await createMigratedDatabase();
+  await database.pool.query(`CREATE ROLE ${role} LOGIN PASSWORD '${rolePassword}' NOSUPERUSER NOCREATEDB NOCREATEROLE`);
+  for (const statement of GRANTS(role)) await database.pool.query(statement);
+  const url = new URL(database.url);
+  url.username = role;
+  url.password = rolePassword;
+  rolePool = new Pool({ connectionString: url.toString(), max: 4 });
+});
+
+afterAll(async () => {
+  await rolePool.end();
+  await database.pool.query(`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${role}`);
+  await database.pool.query(`REVOKE ALL ON SCHEMA public FROM ${role}`);
+  await database.drop();
+  // Roles are cluster-wide: drop it after the database that referenced it.
+  const { adminUrl } = await import("./helpers/database");
+  const cleanup = new Pool({ connectionString: adminUrl(), max: 1 });
+  try {
+    await cleanup.query(`DROP ROLE IF EXISTS ${role}`);
+  } finally {
+    await cleanup.end();
+  }
+});
+
+async function sqlState(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error) {
+    return (error as { code?: string }).code ?? "unknown";
+  }
+  return "succeeded";
+}
+
+const PERMISSION_DENIED = "42501";
+const INTEGRITY = "23000";
+
+describe("least-privilege runtime role", () => {
+  it("is neither superuser nor owner of any app table", async () => {
+    const me = (await rolePool.query(`SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user`)).rows[0];
+    expect(me).toEqual({ rolsuper: false, rolcreatedb: false, rolcreaterole: false });
+    const owned = (await rolePool.query(`SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user`)).rows[0].n;
+    expect(owned).toBe(0);
+  });
+
+  it("cannot rewrite or delete audit events and lead notes (append-only triggers hold)", async () => {
+    const leadRow = await insertLead(database.pool);
+    await database.pool.query(`INSERT INTO audit_event (actor_type, entity_type, entity_id, action) VALUES ('SYSTEM', 'lead', $1, 'test.action')`, [leadRow.id]);
+    const staffId = await insertStaff(database.pool);
+    await database.pool.query(`INSERT INTO lead_note (lead_id, author_staff_id, body) VALUES ($1, $2, 'SYNTHETIC note')`, [leadRow.id, staffId]);
+
+    expect(await sqlState(rolePool.query(`UPDATE audit_event SET action = 'tampered'`))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`DELETE FROM audit_event`))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`UPDATE lead_note SET body = 'tampered'`))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`DELETE FROM lead_note`))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`UPDATE lead SET reference = 'KX-AAAAAAAA' WHERE id = $1`, [leadRow.id]))).toBe(INTEGRITY);
+  });
+
+  it("is denied TRUNCATE and every kind of DDL, including dropping or disabling triggers", async () => {
+    for (const table of ["audit_event", "lead_note", "lead"]) {
+      expect(await sqlState(rolePool.query(`TRUNCATE ${table} CASCADE`)), `TRUNCATE ${table}`).toBe(PERMISSION_DENIED);
+    }
+    const ddl = [
+      `CREATE TABLE intruder (id int)`,
+      `DROP TRIGGER audit_event_append_only ON audit_event`,
+      `DROP TRIGGER lead_note_append_only ON lead_note`,
+      `ALTER TABLE audit_event DISABLE TRIGGER audit_event_append_only`,
+      `ALTER TABLE audit_event DISABLE TRIGGER ALL`,
+      `ALTER TABLE lead ADD COLUMN extra text`,
+      `DROP TABLE audit_event`,
+      `CREATE OR REPLACE FUNCTION keryx_reject_mutation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$`,
+      `SET session_replication_role = replica`,
+    ];
+    for (const statement of ddl) expect(await sqlState(rolePool.query(statement)), statement).toBe(PERMISSION_DENIED);
+    const triggers = (await database.pool.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname IN ('audit_event_append_only','lead_note_append_only') AND tgenabled = 'O'`)).rows[0].n;
+    expect(triggers).toBe(2);
+  });
+
+  it("cannot reach the migration bookkeeping schema", async () => {
+    expect(await sqlState(rolePool.query(`SELECT * FROM drizzle.__drizzle_migrations`))).toBe(PERMISSION_DENIED);
+  });
+
+  it("runs lead submission as that role (lead, outbox, audit, idempotency in one commit)", async () => {
+    const roleDb = drizzle(rolePool, { schema });
+    const response = await createLead(
+      new Request(`${ORIGIN}/api/v1/leads`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN, "x-real-ip": "10.9.9.9", "idempotency-key": `lp-${Date.now()}-abcd` },
+        body: JSON.stringify({
+          type: "ADVERTISER",
+          name: "SYNTHETIC Applicant",
+          organization: "SYNTHETIC Brand",
+          email: "role.test@example.test",
+          interest: "SCREEN",
+          area: "Adenta",
+          privacyAcknowledged: true,
+          privacyVersion: "v1",
+          captchaToken: "TEST_ONLY",
+        }),
+      }),
+      { env: () => ENV, db: () => roleDb as never, verifyTurnstile: async () => true, logSink: () => undefined },
+    );
+    expect(response.status).toBe(201);
+    const reference = (response.body as { data: { reference: string } }).data.reference;
+    const created = (await database.pool.query(`SELECT id FROM lead WHERE reference = $1`, [reference])).rows;
+    expect(created).toHaveLength(1);
+    expect((await database.pool.query(`SELECT count(*)::int AS n FROM audit_event WHERE entity_id = $1`, [created[0].id])).rows[0].n).toBeGreaterThanOrEqual(1);
+    expect((await database.pool.query(`SELECT count(*)::int AS n FROM outbox`)).rows[0].n).toBeGreaterThanOrEqual(1);
+  });
+
+  it("runs an admin status change and note as that role and appends audit events", async () => {
+    const roleDb = drizzle(rolePool, { schema });
+    const staffId = await insertStaff(database.pool);
+    const row = await insertLead(database.pool);
+    const before = (await database.pool.query(`SELECT count(*)::int AS n FROM audit_event`)).rows[0].n;
+    await updateLead(roleDb, { userId: staffId }, row.id, { expectedVersion: 1, state: "CONTACTED" });
+    await addNote(roleDb, { userId: staffId }, row.id, { body: "SYNTHETIC follow-up" });
+    expect((await database.pool.query(`SELECT state FROM lead WHERE id = $1`, [row.id])).rows[0].state).toBe("CONTACTED");
+    expect((await database.pool.query(`SELECT count(*)::int AS n FROM lead_note WHERE lead_id = $1`, [row.id])).rows[0].n).toBe(1);
+    expect((await database.pool.query(`SELECT count(*)::int AS n FROM audit_event`)).rows[0].n).toBeGreaterThan(before);
+  });
+});

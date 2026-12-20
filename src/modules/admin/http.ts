@@ -6,6 +6,7 @@ import { logEvent } from "@/lib/logger";
 import { guardStaffRoute, type StaffContext } from "@/modules/identity/access";
 import { BodyTooLargeError, isTrustedOrigin, readBodyLimited } from "@/modules/leads/service";
 import { AdminError } from "./errors";
+import { ADMIN_EXPORT_LIMIT, ADMIN_MUTATION_LIMIT, checkAdminRateLimit } from "./rate-limit";
 
 export const ADMIN_MAX_BODY_BYTES = 16 * 1024;
 
@@ -28,11 +29,11 @@ export type AdminRouteContext = { staff: StaffContext; db: Database; requestId: 
 
 /**
  * Wraps an admin Route Handler: staff guard first (generic 401/403), trusted-origin check on
- * mutations, then the handler. Every response, including errors, is private and no-store.
+ * mutations, per-staff rate limit (mutations and exports), then the handler. Every response, including errors, is private and no-store.
  */
 export async function adminRoute(
   request: Request,
-  options: { mutating: boolean },
+  options: { mutating: boolean; rateLimit?: "export" },
   run: (ctx: AdminRouteContext) => Promise<Response>,
 ): Promise<Response> {
   const requestId = newRequestId();
@@ -44,6 +45,15 @@ export async function adminRoute(
     }
     if (options.mutating && !isTrustedOrigin(request.headers.get("origin"), getEnv())) {
       return jsonError(403, "ORIGIN_NOT_ALLOWED", "This request origin is not allowed.", requestId);
+    }
+    const rule = options.rateLimit === "export" ? ADMIN_EXPORT_LIMIT : options.mutating ? ADMIN_MUTATION_LIMIT : null;
+    if (rule) {
+      const decision = await checkAdminRateLimit(getDb(), { secret: getEnv().RATE_LIMIT_HMAC_SECRET, staffUserId: guard.staff.userId, rule });
+      if (decision.limited) {
+        const response = jsonError(429, "RATE_LIMITED", "Too many requests. Please try again later.", requestId);
+        response.headers.set("Retry-After", String(decision.retryAfterSeconds));
+        return response;
+      }
     }
     return await run({ staff: guard.staff, db: getDb(), requestId, request });
   } catch (error) {

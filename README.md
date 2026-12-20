@@ -40,7 +40,7 @@ cp .env.example .env.local   # no secrets are needed to build or run the placeho
 pnpm dev
 ```
 
-Scripts that exist: `dev`, `build`, `start`, `lint`, `typecheck`, `test` (Vitest unit tests), `db:generate`, `db:migrate`, `db:seed`, `test:integration`.
+Scripts that exist: `dev`, `build`, `start`, `lint`, `typecheck`, `test` (Vitest unit tests), `db:generate`, `db:migrate`, `db:seed`, `db:seed:preview`, `db:rehearse`, `admin:bootstrap`, `test:integration`, `test:e2e`, `security:audit`, `security:secrets`.
 
 ### Database
 Schema lives in `src/db/schema/`, reviewed SQL migrations in `drizzle/` (committed, including `drizzle/meta`). Triggers for append-only tables and lead immutability are in a hand-written custom migration.
@@ -56,7 +56,7 @@ Schema lives in `src/db/schema/`, reviewed SQL migrations in `drizzle/` (committ
 ### Integration tests
 `pnpm test:integration` runs against a real PostgreSQL, creates a fresh empty database per test file, and applies the committed migrations with the real migrator. It never mocks or substitutes the database.
 
-- With `TEST_DATABASE_URL` set (role needs `CREATEDB`), that server is used. This is the CI path. In GitHub Actions, add a `postgres` service container and set `TEST_DATABASE_URL=postgres://postgres:<ci-only-password>@localhost:5432/postgres`. A workflow file is not part of this task (Task 11).
+- With `TEST_DATABASE_URL` set (role needs `CREATEDB`), that server is used. This is the CI path. In GitHub Actions, add a `postgres` service container and set `TEST_DATABASE_URL=postgres://postgres:<ci-only-password>@localhost:5432/postgres`. The workflow is `.github/workflows/ci.yml` (added in 0.11.0, not yet run).
 - Without it, a throwaway embedded PostgreSQL 18 (`embedded-postgres`, a test-only devDependency) starts in a temp directory and is deleted afterwards. **This package is published only with a `-beta` tag and needs owner approval before it stays; it is never imported by app code.**
 - PostgreSQL refuses to run as root. When the runner is root (some containers), `tests/integration/run.ts` re-executes itself via `unshare -U --map-user=1000 --map-group=1001` with a temporary `HOME`. Set `KERYX_TEST_UID` and `KERYX_TEST_GID` if those ids do not exist. `unshare` must be available.
 
@@ -102,3 +102,31 @@ Staff can see status on each lead, in the leads list, on the overview (with a pe
 ## Quality checks
 
 `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:integration`, `pnpm build`, `pnpm test:e2e` (set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an installed Chromium; `SCREENSHOTS=1` also captures `docs/screenshots`), `pnpm security:audit` and `pnpm security:secrets`. Accessibility, performance and security results for 0.10.0 are in `docs/04-security-and-operations.md` and `docs/05-deployment-and-qa.md`.
+
+## Release A status and verification
+
+Version 0.11.0. Repository-side preview readiness (Task 11) is done. **Deploying the preview is pending the founder**; nothing has been deployed and no real accounts or credentials were used. Task 11 stays unchecked in `.kiro/specs/keryx-lead-launch/tasks.md`, and Task 12 and Release B have not started.
+
+- Founder steps: `docs/preview-runbook.md` (Vercel, Neon roles, env table, seeding, admin bootstrap, smoke tests, noindex, rollback, backup rehearsal).
+- Evidence: `docs/release-a-verification.md`. Last run: lint and typecheck pass, 295 unit tests, 195 integration tests (8 consecutive clean runs), build succeeds, 129 Playwright tests passed with 34 skipped screenshot specs, no known production vulnerabilities, secret scan clean.
+- Not verified: the CI workflow (never run), backup and restore (`pg_dump` unavailable here), real Vercel, Neon, Resend, Google sign-in and live Turnstile.
+- Behaviour to know: `/api/health` reports the database only. A production build with a bad environment (for example `EMAIL_MODE=log`) still boots and serves static pages, while the lead API and `/api/health` return 503. Smoke-test the lead API after every deploy.
+
+### Owner decisions still open
+
+These come from the README, CHANGELOG, docs and code comments. None is approved yet.
+
+1. **`budget_range` bands.** The GHS bands on the lead form are provisional (`src/modules/leads/types.ts`, CHANGELOG 0.4.0 and 0.1.0).
+2. **Ghana phone normalization.** A national number of `0` plus 9 digits becomes `+233...`; `00` becomes `+`; other numbers must already be E.164 (`src/modules/leads/schema.ts`). Confirm this matches how leads write numbers.
+3. **Privacy and terms.** Both pages are draft and noindex until the founder approves the text. The accepted privacy version is `v1` (`ACCEPTED_PRIVACY_VERSIONS`) and a `terms_version` setting exists in the catalog settings. Approve the text and the version label.
+4. **Retention periods.** `docs/04-security-and-operations.md` proposes 12 months from last contact for unqualified or inactive leads and 7 days or less for rate-limit keys. These are proposals to validate with legal advice, not implemented purges.
+5. **Brand teal.** The UI token is `#087A76` (contrast-corrected in 0.10.0); the logo files keep `#087D79`. Decide whether the logo should be updated to match.
+6. **Honeypot name.** The form field is `fld_q7` and the API field stays `honeypot` (0.10.0). Confirm or rename.
+7. **HSTS.** `max-age=31536000` only, without `includeSubDomains` or `preload`, until the founder decides about subdomains.
+8. **Lead rate limit and admin limits.** Public leads: 5 per 15 minutes per source. Admin: 120 mutations and 10 exports per minute per staff user. Confirm these values.
+9. **Better Auth rate limiting.** It is in memory per instance; the recommended mitigation is a Vercel Firewall rule on `/api/auth/*`.
+10. **`embedded-postgres` beta.** The test-only devDependency is published only with a beta tag and needs owner approval to stay.
+11. **Recovery targets.** Proposed RPO 24 h and RTO 4 h, and the Neon plan and backup retention, are unconfirmed.
+12. **Provider and plan choices.** Vercel commercial plan and spend limits, Neon region (Ghana data transfer review), Resend verified sending domain, Cloudflare Turnstile production keys, domain (`keryxads.com` is only a proposal) and canonical www or apex.
+13. **Business facts.** Verified contact email, WhatsApp number and privacy contact, business registration details and DPC registration. No placeholder contact is shown until confirmed.
+14. **Gates.** `ENABLE_PUBLIC_LEADS` and `ENABLE_PUBLIC_INVENTORY` stay false until the founder approves; a deliberate synthetic-only test of leads in preview is the only exception.
