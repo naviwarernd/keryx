@@ -20,7 +20,11 @@ Release B, tasks B0 and B1 (foundation). Schema and database tests only. Nothing
 - `docs/05-deployment-and-qa.md` GRANT guidance and rehearsal description cover the Release B tables; `docs/adr/0006` records the schema decisions; `docs/03-data-and-api.md` lists where B1 column choices go beyond the table.
 - README gains a "Release B status" section.
 
+### Fixed
+- Integration tests no longer depend on the PostgreSQL major version for `ON DELETE RESTRICT` violations. CI (PostgreSQL 17) reported SQLSTATE 23503 where the embedded PostgreSQL 18.7 reports 23001. `expectPgError` now accepts a list of codes, and `PG.restrict` (23001 or 23503) is used for every restrict assertion, which still names the exact constraint. No schema constraint was changed.
+
 ### Known gaps
+- Integration tests were run locally only on embedded PostgreSQL 18.7. PostgreSQL 17 is exercised only by CI.
 - `btree_gist` is verified only on the embedded PostgreSQL used by the tests (v1.8). It is not verified on Neon. Run `CREATE EXTENSION btree_gist` and `pnpm db:rehearse` on the real provider before any Release B deployment.
 - Backup and restore stays NOT VERIFIED where `pg_dump` is unavailable (as in the sandbox).
 - B0 stays open: physical readiness, hardware, commercial terms and the customer sign-in method are unproven owner items (`docs/release-b-readiness.md`).

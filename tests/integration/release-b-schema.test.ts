@@ -17,7 +17,6 @@ import {
   SHA,
 } from "./helpers/release-b";
 
-const RESTRICT = "23001";
 let database: TestDatabase;
 beforeAll(async () => {
   database = await createMigratedDatabase();
@@ -94,7 +93,7 @@ describe("tenancy tables", () => {
     await expectPgError(insertOrganization(database.pool, { lifecycle: "DELETED" }), PG.check, "organization_lifecycle_check");
     const orgId = await insertOrganization(database.pool);
     await insertRow(database.pool, "membership", { organization_id: orgId, user_id: await insertUser(database.pool), role: "ADVERTISER_VIEWER" });
-    await expectPgError(q(`DELETE FROM organization WHERE id = $1`, [orgId]), RESTRICT);
+    await expectPgError(q(`DELETE FROM organization WHERE id = $1`, [orgId]), PG.restrict, "membership_organization_id_organization_id_fk");
     const staffUser = await insertUser(database.pool);
     await expectPgError(insertOrganization(database.pool, { owner_verified_by: staffUser }), PG.foreignKey);
   });
@@ -153,8 +152,8 @@ describe("quote and quote_line", () => {
     await insertQuoteLine(database.pool, f.quoteId, f.placementId, { production_pesewas: 200, discount_pesewas: 100, tax_pesewas: 50, amount_pesewas: 1150 });
     // A conditional prospect line may have no placement.
     await insertQuoteLine(database.pool, f.quoteId, null);
-    await expectPgError(q(`DELETE FROM placement WHERE id = $1`, [f.placementId]), RESTRICT);
-    await expectPgError(q(`DELETE FROM organization WHERE id = $1`, [f.orgId]), RESTRICT);
+    await expectPgError(q(`DELETE FROM placement WHERE id = $1`, [f.placementId]), PG.restrict, "quote_line_placement_id_placement_id_fk");
+    await expectPgError(q(`DELETE FROM organization WHERE id = $1`, [f.orgId]), PG.restrict, "quote_organization_id_organization_id_fk");
   });
 });
 
@@ -473,6 +472,6 @@ describe("report and settlement", () => {
     await expectPgError(insertRow(database.pool, "settlement", row({ revision: 3, period_end: "2031-01-01" })), PG.check, "settlement_period_check");
     await expectPgError(insertRow(database.pool, "settlement", row({ revision: 3, status: "PAID", approved_by: staffId, approved_at: new Date().toISOString(), paid_at: new Date().toISOString() })), PG.check, "settlement_status_fields_check");
     await insertRow(database.pool, "settlement", row({ revision: 3, status: "PAID", approved_by: staffId, approved_at: new Date().toISOString(), paid_at: new Date().toISOString(), manual_paid_ref: "SYNTHETIC-PAYOUT-1" }));
-    await expectPgError(q(`DELETE FROM site WHERE id = $1`, [siteId]), RESTRICT);
+    await expectPgError(q(`DELETE FROM site WHERE id = $1`, [siteId]), PG.restrict, "settlement_site_id_site_id_fk");
   });
 });

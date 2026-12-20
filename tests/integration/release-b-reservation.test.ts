@@ -4,8 +4,6 @@ import { expectPgError, PG } from "./helpers/fixtures";
 import { insertBookingFixture, insertHold, insertQuoteFixture, insertQuoteLine, insertRow, insertUnit } from "./helpers/release-b";
 
 const EXCLUSION = "23P01";
-// ON DELETE RESTRICT reports restrict_violation (23001), unlike NO ACTION (23503).
-const RESTRICT = "23001";
 const START = "2031-02-01";
 const END = "2031-02-08";
 
@@ -200,7 +198,7 @@ describe("non-sellable and inactive units", () => {
   it("restricts deleting a unit that has reservations", async () => {
     const w = await wallWithLines(1);
     await insertHold(database.pool, w.unitId, w.quoteLines[0]!, START, END);
-    await expectPgError(database.pool.query(`DELETE FROM inventory_unit WHERE id = $1`, [w.unitId]), RESTRICT, "reservation_inventory_unit_id_inventory_unit_id_fk");
+    await expectPgError(database.pool.query(`DELETE FROM inventory_unit WHERE id = $1`, [w.unitId]), PG.restrict, "reservation_inventory_unit_id_inventory_unit_id_fk");
   });
 });
 
