@@ -1,5 +1,6 @@
 "use client";
 
+import "@/lib/zod-jitless";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import type { CaptchaConfig } from "@/modules/leads/captcha-config";
@@ -410,10 +411,10 @@ export function LeadForm({ kind, captcha, initial, placements = [] }: Props) {
 
       {/* Honeypot: invisible and unreachable for people and assistive technology. Bots that fill it are rejected. */}
       <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", top: "auto", width: 1, height: 1, overflow: "hidden" }}>
-        <label htmlFor="f-honeypot">Leave this field empty</label>
+        <label htmlFor="f-trap">Leave this field empty</label>
         <input
-          id="f-honeypot"
-          name="company_website"
+          id="f-trap"
+          name="fld_q7"
           type="text"
           tabIndex={-1}
           autoComplete="off"

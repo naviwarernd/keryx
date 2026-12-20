@@ -1,9 +1,16 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Container, ButtonLink, Card } from "@/components/ui";
 import { LocationsEmpty } from "@/components/LocationsEmpty";
+import { JsonLd } from "@/components/JsonLd";
 import { getPublicPlacements } from "@/lib/catalog";
+import { HOME_FAQ } from "@/lib/home-faq";
+import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, pageMetadata } from "@/lib/seo";
+import { faqJsonLd } from "@/lib/structured-data";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = pageMetadata({ title: DEFAULT_TITLE, description: DEFAULT_DESCRIPTION, path: "/", absoluteTitle: true });
 
 const STEPS = [
   ["Request", "Tell us what you want to advertise and where."],
@@ -12,24 +19,11 @@ const STEPS = [
   ["Receive delivery evidence", "We report what was delivered, using the evidence that applies to the format."],
 ] as const;
 
-const FAQ = [
-  ["What can I advertise?", "Lawful products and services. Creative is reviewed before it runs, and Keryx may decline content."],
-  ["How long does a screen ad last?", "Slot length is set per placement and confirmed in your quote."],
-  [
-    "Does a play represent a viewer?",
-    "No. A play records that an ad was shown on a screen. It does not count how many people saw it.",
-  ],
-  [
-    "How are prices confirmed?",
-    "Prices are confirmed in a written quote after availability and approvals are checked. Keryx does not publish prices yet.",
-  ],
-  ["Can I list a venue?", "Venue and wall owners can ask to be evaluated as a host. See the partners page."],
-] as const;
-
 export default async function Home() {
   const placements = await getPublicPlacements();
   return (
     <>
+      <JsonLd data={faqJsonLd(HOME_FAQ)} />
       <section className="on-dark bg-midnight text-cream">
         <Container className="py-16 sm:py-24">
           <h1 className="max-w-3xl text-4xl font-bold leading-tight sm:text-5xl lg:text-6xl">Make your message seen.</h1>
@@ -128,7 +122,7 @@ export default async function Home() {
             Questions
           </h2>
           <div className="max-w-3xl space-y-3">
-            {FAQ.map(([q, a]) => (
+            {HOME_FAQ.map(([q, a]) => (
               <details key={q} className="rounded-lg border border-midnight/15 bg-white">
                 <summary className="touch-target flex items-center px-4 py-2 font-semibold">{q}</summary>
                 <p className="px-4 pb-4">{a}</p>

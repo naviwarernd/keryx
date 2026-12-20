@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { BreadcrumbJsonLd } from "@/components/BreadcrumbJsonLd";
+import { pageMetadata } from "@/lib/seo";
 import { ButtonLink, Container, PageHeader } from "@/components/ui";
 import { findPublicPlacementBySlug } from "@/lib/catalog";
 import { formatGhs } from "@/lib/money";
@@ -13,7 +15,11 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug } = await params;
   const p = await findPublicPlacementBySlug(slug);
   if (!p) return { title: "Location not available", robots: { index: false, follow: true } };
-  return { title: p.title, description: p.summary ?? `${p.format === "WALL" ? "Wall" : "Screen"} in ${p.area}, ${p.city}. Subject to site availability and approvals.` };
+  return pageMetadata({
+    title: p.title,
+    description: p.summary ?? `${p.format === "WALL" ? "Wall" : "Screen"} in ${p.area}, ${p.city}. Subject to site availability and approvals.`,
+    path: `/locations/${slug}`,
+  });
 }
 
 const ORIENTATION = { LANDSCAPE: "Landscape", PORTRAIT: "Portrait" } as const;
@@ -35,13 +41,14 @@ export default async function LocationDetail({ params }: Params) {
 
   return (
     <>
+      <BreadcrumbJsonLd trail={[["Locations", "/locations"], [p.title, `/locations/${slug}`]]} />
       <PageHeader title={p.title} intro={`${p.area}, ${p.city}`} eyebrow={p.format === "WALL" ? "Wall" : "Screen"} />
       <Container className="py-12 sm:py-16">
         <div className="grid gap-10 lg:grid-cols-2">
           <div>
             {p.photoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={p.photoUrl} alt={`${p.title}, ${p.area}`} className="h-auto w-full rounded-lg border border-midnight/15" />
+              <img src={p.photoUrl} loading="lazy" decoding="async" alt={`${p.title}, ${p.area}`} className="h-auto w-full rounded-lg border border-midnight/15" />
             ) : null}
             {p.summary ? <p className="mt-6 text-lg">{p.summary}</p> : null}
             {p.publicAddress ? <p className="mt-4">{p.publicAddress}</p> : null}

@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { ButtonLink, PageHeader, Section } from "@/components/ui";
 import { ContactOptions } from "@/components/ContactOptions";
 import { isPublicLeadsEnabled } from "@/lib/env";
 import { getPublicEnv } from "@/lib/public-env";
 
-export const metadata: Metadata = {
-  title: "Contact",
-  description: "How to contact Keryx.",
-};
+export const metadata: Metadata = pageMetadata({ title: "Contact", description: "How to contact Keryx.", path: "/contact" });
 
 // The call to action depends on a flag read per request.
 export const dynamic = "force-dynamic";

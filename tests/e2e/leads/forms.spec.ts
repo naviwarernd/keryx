@@ -74,9 +74,9 @@ test.describe("advertiser form", () => {
   test("honeypot hit shows a generic error and stores nothing", async ({ page, email }) => {
     await openAdvertiser(page);
     await fillAdvertiser(page, email);
-    await expect(page.locator("#f-honeypot")).toHaveAttribute("tabindex", "-1");
-    await expect(page.locator("#f-honeypot").locator("xpath=..")).toHaveAttribute("aria-hidden", "true");
-    await page.locator("#f-honeypot").fill("https://spam.example", { force: true });
+    await expect(page.locator("#f-trap")).toHaveAttribute("tabindex", "-1");
+    await expect(page.locator("#f-trap").locator("xpath=..")).toHaveAttribute("aria-hidden", "true");
+    await page.locator("#f-trap").fill("https://spam.example", { force: true });
     await page.getByRole("button", { name: "Send request" }).click();
     await expect(page.getByTestId("error-summary")).toContainText("We could not send this form");
     await expect(page.getByTestId("lead-reference")).toHaveCount(0);

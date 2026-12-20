@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { ButtonLink, PageHeader, Section } from "@/components/ui";
 import { ContactOptions } from "@/components/ContactOptions";
 
-export const metadata: Metadata = {
-  title: "About Keryx",
-  description: "Keryx is an emerging Ghana-based business building wall and indoor screen advertising in Greater Accra.",
-};
+export const metadata: Metadata = pageMetadata({ title: "About Keryx", description: "Keryx is an emerging Ghana-based business building wall and indoor screen advertising in Greater Accra.", path: "/about" });
 
 export default function About() {
   return (

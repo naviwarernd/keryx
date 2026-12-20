@@ -6,7 +6,7 @@ Modern Ghanaian advertising technology company; retain the actual Abode Santann-
 | Token | Value | Usage |
 |---|---|---|
 | Midnight | #101C29 | headings, footer, dark hero |
-| Deep teal | #087D79 | primary buttons, main brand accent |
+| Deep teal | #087A76 | primary buttons, main brand accent |
 | Turquoise | #2DD4BF | emphasis on dark / visual accents |
 | Gold | #D9AC42 | small decorative accents |
 | Warm cream | #F7F3E9 | page backgrounds |
