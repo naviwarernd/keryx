@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+Task 7: lead inbox and admin (Release A).
+
+### Added
+- Admin services with in-service authorization (active ADMIN, verified email, re-read from the database): overview counters, filtered keyset-paginated lead list, lead detail with notes, audit timeline and notification status, optimistic-concurrency updates (state transitions with required reasons, owner, follow-up date), append-only notes, CSV export (ADMIN only, capped at 1000 rows, formula-injection neutralized, audited), outbox list and retry (re-queue only, nothing is sent).
+- Route Handlers under `/api/v1/admin` (leads, lead by id, notes, export, outbox, outbox retry), private and no-store, with trusted-origin checks on mutations.
+- Admin UI: side navigation with only Overview and Leads, `/admin` real counters and an actionable empty state, `/admin/leads` filters (type, state, unread, search), desktop table, mobile cards, previous and next pagination, error state, and `/admin/leads/[id]` with read-only contact, brief, source and consent, state/owner/follow-up/note forms (server actions through the same services), conflict message on stale versions, and notification retry. Pages are `noindex`.
+- Tests: Vitest and real-PostgreSQL integration tests for services and routes; Playwright for empty state, seeded list, filters, pagination, state change with a note, conflict, retry, denial, axe and no horizontal overflow at 320, 360, 768 and 1440 px. New Playwright project `chromium-leads-empty` runs first so zero counters are asserted on an empty database.
+- Synthetic screenshots of the overview, empty state, list, detail, error and denied states.
+
+### Changed
+- Staff cookies are secure whenever the base URL is https. Revoking staff needs an active ADMIN actor and refuses to remove the last active ADMIN.
+- `/admin` is now the Overview page; the placeholder text was removed.
+
+### Known limits
+- Retried notifications are only re-queued. Delivery arrives with Task 9. Better Auth rate limiting still needs the Task 10/11 review.
+
 ## [0.6.0] - 2026-12-20
 
 Task 6: staff authentication (Release A).

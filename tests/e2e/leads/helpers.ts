@@ -85,3 +85,15 @@ export function apiBody(email: string, overrides: Record<string, unknown> = {}) 
     ...overrides,
   };
 }
+
+/** Inserts a synthetic lead straight into the disposable e2e database. Returns its id and reference. */
+export async function insertLead(overrides: { type?: "ADVERTISER" | "HOST"; state?: string; name?: string; organization?: string; email?: string; createdAt?: Date } = {}) {
+  const reference = `KX-${randomBytes(4).toString("hex").toUpperCase()}`;
+  const email = overrides.email ?? `seed-${randomBytes(4).toString("hex")}@example.test`;
+  const result = await db().query<{ id: string }>(
+    `insert into lead (reference, type, state, name, organization, normalized_email, product_interest, area, brief, consent_version, consent_ack_at, created_at)
+     values ($1, $2, $3, $4, $5, $6, 'WALL', 'Osu', 'Synthetic brief for testing only.', 'v1', now(), $7) returning id`,
+    [reference, overrides.type ?? "ADVERTISER", overrides.state ?? "NEW", overrides.name ?? "Ama Synthetic", overrides.organization ?? "Synthetic Test Co", email, overrides.createdAt ?? new Date()],
+  );
+  return { id: result.rows[0]?.id ?? "", reference, email };
+}

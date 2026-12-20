@@ -90,7 +90,7 @@ export function isTrustedOrigin(origin: string | null, env: Pick<Env, "APP_URL" 
   }
 }
 
-class BodyTooLargeError extends Error {}
+export class BodyTooLargeError extends Error {}
 
 /** Reads at most `max` bytes. Rejects early on Content-Length and again while streaming. */
 export async function readBodyLimited(request: Request, max: number): Promise<string> {

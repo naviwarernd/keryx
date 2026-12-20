@@ -35,5 +35,5 @@ export function buildAuthConfig(env: AuthEnv): AuthConfig {
     env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
       ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
       : null;
-  return { secret: env.BETTER_AUTH_SECRET, baseURL: origin, trustedOrigins, google, secureCookies: env.APP_ENV === "production" };
+  return { secret: env.BETTER_AUTH_SECRET, baseURL: origin, trustedOrigins, google, secureCookies: env.APP_ENV === "production" || origin.startsWith("https://") };
 }

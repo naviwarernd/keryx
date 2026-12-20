@@ -28,6 +28,14 @@ describe("buildAuthConfig", () => {
     const config = buildAuthConfig({ ...base, APP_ENV: "production", APP_URL: "https://keryx.example" });
     expect(config.secureCookies).toBe(true);
   });
+  it("uses secure cookies for an https base URL outside production", () => {
+    expect(buildAuthConfig({ ...base, APP_ENV: "preview", APP_URL: "https://preview.keryx.example" }).secureCookies).toBe(true);
+    expect(buildAuthConfig({ ...base, APP_URL: "http://localhost:3000", BETTER_AUTH_URL: "https://auth.keryx.example" }).secureCookies).toBe(true);
+  });
+  it("does not use secure cookies for a local http base URL", () => {
+    expect(buildAuthConfig(base).secureCookies).toBe(false);
+    expect(buildAuthConfig({ ...base, APP_ENV: "test" }).secureCookies).toBe(false);
+  });
   it("enables Google only when both credentials exist", () => {
     expect(buildAuthConfig({ ...base, GOOGLE_CLIENT_ID: "id" }).google).toBeNull();
     expect(buildAuthConfig({ ...base, GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "secret" }).google).toEqual({ clientId: "id", clientSecret: "secret" });

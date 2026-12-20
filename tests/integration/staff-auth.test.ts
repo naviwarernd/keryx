@@ -6,7 +6,7 @@ import { resolveStaffAccess } from "../../src/modules/identity/access";
 import { createAuth, type Auth } from "../../src/modules/identity/auth";
 import { bootstrapAdmin, BootstrapError } from "../../src/modules/identity/bootstrap";
 import { buildAuthConfig, SESSION_EXPIRES_IN_SECONDS } from "../../src/modules/identity/config";
-import { revokeStaff } from "../../src/modules/identity/revocation";
+import { revokeStaff, RevocationError } from "../../src/modules/identity/revocation";
 import { assertTestHelpersAllowed, createTestSessionCookie, createTestUser } from "../../src/modules/identity/testing";
 import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
 import { runMigrations } from "../../src/db/migrate";
@@ -68,11 +68,26 @@ describe("staff access on every call", () => {
     const s = await staffUser({ role: "OPERATOR" });
     expect(await check(s.cookie)).toEqual({ allowed: false, reason: "ROLE_NOT_ALLOWED" });
   });
-  it("denies an expired session", async () => {
+  it("denies a session past its expiry with SESSION_EXPIRED (policy path reached)", async () => {
+    // Better Auth filters expired rows itself, so feed the service a session that is valid for the
+    // library but expired by the service clock. Only the service-level expiry check can deny this.
+    const u = await createTestUser(db(), { email: email() }, env);
+    await database.db.insert(staff).values({ userId: u.id, role: "ADMIN" });
+    const cookie = await createTestSessionCookie(db(), { userId: u.id, secret: SECRET }, env);
+    const headers = new Headers({ cookie });
+    expect(await resolveStaffAccess(headers, { auth, db: db() })).toMatchObject({ allowed: true });
+    const expiredAuth = {
+      api: { getSession: async () => ({ session: { userId: u.id, expiresAt: new Date(Date.now() - 1000) } }) },
+    } as unknown as Auth;
+    expect(await resolveStaffAccess(headers, { auth: expiredAuth, db: db() })).toEqual({ allowed: false, reason: "SESSION_EXPIRED" });
+    const later = () => new Date(Date.now() + SESSION_EXPIRES_IN_SECONDS * 1000 + 1000);
+    expect(await resolveStaffAccess(headers, { auth, db: db(), now: later })).toEqual({ allowed: false, reason: "SESSION_EXPIRED" });
+  });
+  it("denies a session row that is already expired in the database", async () => {
     const u = await createTestUser(db(), { email: email() }, env);
     await database.db.insert(staff).values({ userId: u.id, role: "ADMIN" });
     const cookie = await createTestSessionCookie(db(), { userId: u.id, secret: SECRET, expiresAt: new Date(Date.now() - 1000) }, env);
-    expect((await check(cookie)).allowed).toBe(false);
+    expect(await check(cookie)).toEqual({ allowed: false, reason: "NO_SESSION" });
   });
   it("allows an active, verified ADMIN", async () => {
     const s = await staffUser();
@@ -107,9 +122,75 @@ describe("revocation", () => {
     const again = await createTestSessionCookie(db(), { userId: target.id, secret: SECRET }, env);
     expect(await check(again)).toEqual({ allowed: false, reason: "STAFF_INACTIVE" });
   });
-  it("reports nothing revoked for a non-staff user", async () => {
+  it("reports nothing revoked for a non-staff target", async () => {
+    const actor = await staffUser();
     const u = await createTestUser(db(), { email: email() }, env);
-    expect(await revokeStaff(db(), { userId: u.id, actorId: u.id })).toEqual({ revoked: false, sessionsDeleted: 0 });
+    expect(await revokeStaff(db(), { userId: u.id, actorId: actor.id })).toEqual({ revoked: false, sessionsDeleted: 0 });
+  });
+  it("rejects an actor who is not an active ADMIN", async () => {
+    const admin = await staffUser();
+    const target = await staffUser();
+    const plain = await createTestUser(db(), { email: email() }, env);
+    const operator = await staffUser({ role: "OPERATOR" });
+    const inactive = await staffUser({ active: false });
+    for (const actorId of [plain.id, operator.id, inactive.id, "missing-user"]) {
+      await expect(revokeStaff(db(), { userId: target.id, actorId })).rejects.toMatchObject({ code: "ACTOR_NOT_ACTIVE_ADMIN" });
+    }
+    await expect(revokeStaff(db(), { userId: target.id, actorId: plain.id })).rejects.toBeInstanceOf(RevocationError);
+    const [row] = await database.db.select().from(staff).where(eq(staff.userId, target.id));
+    expect(row).toMatchObject({ active: true, version: 1 });
+    expect((await check(admin.cookie)).allowed).toBe(true);
+  });
+  describe("last active ADMIN", () => {
+    let lone: TestDatabase;
+    beforeAll(async () => {
+      lone = await createMigratedDatabase();
+    });
+    afterAll(async () => {
+      await lone.drop();
+    });
+    const ldb = () => lone.db as never;
+    const admin = async (active = true, role: "ADMIN" | "OPERATOR" = "ADMIN") => {
+      const u = await createTestUser(ldb(), { email: email() }, env);
+      await lone.db.insert(staff).values({ userId: u.id, role, active });
+      return u;
+    };
+    const activeAdmins = async () => (await lone.db.select().from(staff)).filter((r) => r.role === "ADMIN" && r.active);
+
+    it("refuses to revoke the only active ADMIN (even by itself), keeps sessions and writes no audit event", async () => {
+      await lone.db.delete(staff);
+      const a = await admin();
+      await createTestSessionCookie(ldb(), { userId: a.id, secret: SECRET }, env);
+      await expect(revokeStaff(ldb(), { userId: a.id, actorId: a.id })).rejects.toMatchObject({ code: "LAST_ACTIVE_ADMIN" });
+      expect(await activeAdmins()).toHaveLength(1);
+      expect(await lone.db.select().from(session).where(eq(session.userId, a.id))).toHaveLength(1);
+      expect(await lone.db.select().from(auditEvent).where(eq(auditEvent.entityId, a.id))).toHaveLength(0);
+    });
+    it("revokes an ADMIN when another active ADMIN remains, and an OPERATOR when only one ADMIN exists", async () => {
+      await lone.db.delete(staff);
+      const a = await admin();
+      const b = await admin();
+      expect(await revokeStaff(ldb(), { userId: b.id, actorId: a.id })).toMatchObject({ revoked: true });
+      expect(await activeAdmins()).toHaveLength(1);
+      const op = await admin(true, "OPERATOR");
+      expect(await revokeStaff(ldb(), { userId: op.id, actorId: a.id })).toMatchObject({ revoked: true });
+      await expect(revokeStaff(ldb(), { userId: a.id, actorId: a.id })).rejects.toMatchObject({ code: "LAST_ACTIVE_ADMIN" });
+    });
+    it("cannot leave zero active ADMINs when the two remaining ADMINs revoke each other concurrently", async () => {
+      for (let i = 0; i < 5; i += 1) {
+        await lone.db.delete(staff);
+        const a = await admin();
+        const b = await admin();
+        const results = await Promise.allSettled([
+          revokeStaff(ldb(), { userId: b.id, actorId: a.id }),
+          revokeStaff(ldb(), { userId: a.id, actorId: b.id }),
+        ]);
+        expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        const rejected = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+        expect(rejected.reason).toBeInstanceOf(RevocationError);
+        expect(await activeAdmins()).toHaveLength(1);
+      }
+    });
   });
 });
 
@@ -163,7 +244,7 @@ describe("owner bootstrap", () => {
     try {
       const a = await createTestUser(fresh.db as never, { email: email() }, env);
       await bootstrapAdmin(fresh.db as never, { userId: a.id });
-      await revokeStaff(fresh.db as never, { userId: a.id, actorId: a.id });
+      await fresh.db.update(staff).set({ active: false }).where(eq(staff.userId, a.id));
       await expect(bootstrapAdmin(fresh.db as never, { userId: a.id })).rejects.toMatchObject({ code: "STAFF_RECORD_CONFLICT" });
     } finally {
       await fresh.drop();
@@ -177,7 +258,7 @@ describe("auth configuration and routes", () => {
     expect(auth.options.session).toMatchObject({ expiresIn: SESSION_EXPIRES_IN_SECONDS, cookieCache: { enabled: false } });
   });
   it("trusts only the configured origin", () => {
-    expect(auth.options.trustedOrigins).toEqual([ORIGIN]);
+    expect(auth.options.trustedOrigins).toEqual(["http://localhost:3000"]);
   });
   it("a new session row expires in 7 days when Better Auth creates it", async () => {
     const ctx = await auth.$context;
@@ -206,12 +287,20 @@ describe("auth configuration and routes", () => {
     );
     expect(response.status).toBe(403);
   });
-  it("ignores a spoofed Host header for origin trust", async () => {
+  it("ignores a spoofed Host header for origin trust (Host isolated from Origin)", async () => {
     const s = await staffUser();
-    const response = await auth.handler(
-      new Request(`${ORIGIN}/api/auth/sign-out`, { method: "POST", headers: { host: "evil.example", origin: "https://evil.example", cookie: s.cookie, "content-type": "application/json" }, body: "{}" }),
+    // Trusted Origin with a hostile Host: must be accepted, so Host plays no part in trust.
+    const accepted = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/sign-out`, { method: "POST", headers: { host: "evil.example", origin: ORIGIN, cookie: s.cookie, "content-type": "application/json" }, body: "{}" }),
     );
-    expect(response.status).toBe(403);
+    expect(accepted.status).toBe(200);
+    // Hostile Origin with a Host that matches it: still rejected, so a matching Host cannot make an origin trusted.
+    const s2 = await staffUser();
+    const rejected = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/sign-out`, { method: "POST", headers: { host: "evil.example", origin: "https://evil.example", cookie: s2.cookie, "content-type": "application/json" }, body: "{}" }),
+    );
+    expect(rejected.status).toBe(403);
+    expect((await check(s2.cookie)).allowed).toBe(true);
   });
   it("accepts a same-origin sign-out and the session is gone afterwards", async () => {
     const s = await staffUser();
