@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queryPublicPlacements } from "../../src/lib/catalog";
+import { buildSitemap } from "../../src/lib/sitemap";
 import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
 import { insertPlacement, insertSite } from "./helpers/fixtures";
 
@@ -69,5 +70,19 @@ describe("queryPublicPlacements", () => {
       [staffId, published, past, pl],
     );
     expect((await queryPublicPlacements(database.db, now)).map((r) => r.slug)).not.toContain("no-expiry");
+  });
+});
+
+describe("sitemap placements", () => {
+  it("includes an eligible placement and excludes unpublished and expired ones", async () => {
+    const ready = await site("READY");
+    await placement(ready, "sitemap-eligible");
+    await placement(ready, "sitemap-unpublished", { publishedAt: null });
+    await placement(ready, "sitemap-expired", { validUntil: past });
+    const slugs = (await queryPublicPlacements(database.db, now)).map((p) => p.slug);
+    const urls = buildSitemap("https://keryx.example", slugs).map((e) => e.url);
+    expect(urls).toContain("https://keryx.example/locations/sitemap-eligible");
+    expect(urls).not.toContain("https://keryx.example/locations/sitemap-unpublished");
+    expect(urls).not.toContain("https://keryx.example/locations/sitemap-expired");
   });
 });

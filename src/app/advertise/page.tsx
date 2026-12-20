@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { ButtonLink, Card, Container, PageHeader } from "@/components/ui";
 import Link from "next/link";
 
-export const metadata: Metadata = {
-  title: "Advertise with Keryx",
-  description: "Compare Keryx wall advertising and indoor digital screens, and see how an enquiry becomes a confirmed placement.",
-};
+export const metadata: Metadata = pageMetadata({ title: "Advertise with Keryx", description: "Compare Keryx wall advertising and indoor digital screens, and see how an enquiry becomes a confirmed placement.", path: "/advertise" });
 
 export default function Advertise() {
   const link = "touch-target inline-flex items-center font-semibold text-teal underline underline-offset-4";

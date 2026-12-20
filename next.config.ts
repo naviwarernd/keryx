@@ -7,7 +7,10 @@ const nextConfig: NextConfig = {
   // Private pages must never be stored by a browser or shared cache.
   async headers() {
     const privateHeaders = [{ key: "Cache-Control", value: "private, no-store" }];
+    // Outside production every response also carries noindex (fails closed: only APP_ENV=production indexes).
+    const nonProduction = process.env.APP_ENV !== "production" ? [{ source: "/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] }] : [];
     return [
+      ...nonProduction,
       { source: "/admin", headers: privateHeaders },
       { source: "/admin/:path*", headers: privateHeaders },
       { source: "/login", headers: privateHeaders },

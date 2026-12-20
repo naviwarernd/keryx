@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { BreadcrumbJsonLd } from "@/components/BreadcrumbJsonLd";
+import { pageMetadata } from "@/lib/seo";
 import { ButtonLink, PageHeader, Section } from "@/components/ui";
 
-export const metadata: Metadata = {
-  title: "Indoor digital screen advertising in Greater Accra",
-  description: "Keryx Screens are hosted indoor digital screens that rotate video and image ads in commercial venues.",
-};
+export const metadata: Metadata = pageMetadata({ title: "Indoor digital screen advertising in Greater Accra", description: "Keryx Screens are hosted indoor digital screens that rotate video and image ads in commercial venues.", path: "/advertise/screens" });
 
 export default function Screens() {
   return (
     <>
+      <BreadcrumbJsonLd trail={[["Advertise", "/advertise"], ["Digital screens", "/advertise/screens"]]} />
       <PageHeader
         eyebrow="Keryx Screens"
         title="Digital screen advertising"

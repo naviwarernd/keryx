@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import Link from "next/link";
 import { LocationsEmpty } from "@/components/LocationsEmpty";
 import { ButtonLink, Container, PageHeader } from "@/components/ui";
@@ -10,10 +11,7 @@ import { isPublicInventoryEnabled } from "@/lib/env";
 // Eligibility (published, readiness verified, not expired) is evaluated per request, never cached at build.
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "Locations",
-  description: "Keryx wall and screen locations in Greater Accra. Only verified, published placements are listed.",
-};
+export const metadata: Metadata = pageMetadata({ title: "Locations", description: "Keryx wall and screen locations in Greater Accra. Only verified, published placements are listed.", path: "/locations" });
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 

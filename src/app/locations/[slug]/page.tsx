@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { BreadcrumbJsonLd } from "@/components/BreadcrumbJsonLd";
+import { pageMetadata } from "@/lib/seo";
 import { ButtonLink, Container, PageHeader } from "@/components/ui";
 import { findPublicPlacementBySlug } from "@/lib/catalog";
 import { formatGhs } from "@/lib/money";
@@ -13,7 +15,11 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug } = await params;
   const p = await findPublicPlacementBySlug(slug);
   if (!p) return { title: "Location not available", robots: { index: false, follow: true } };
-  return { title: p.title, description: p.summary ?? `${p.format === "WALL" ? "Wall" : "Screen"} in ${p.area}, ${p.city}. Subject to site availability and approvals.` };
+  return pageMetadata({
+    title: p.title,
+    description: p.summary ?? `${p.format === "WALL" ? "Wall" : "Screen"} in ${p.area}, ${p.city}. Subject to site availability and approvals.`,
+    path: `/locations/${slug}`,
+  });
 }
 
 const ORIENTATION = { LANDSCAPE: "Landscape", PORTRAIT: "Portrait" } as const;
@@ -35,6 +41,7 @@ export default async function LocationDetail({ params }: Params) {
 
   return (
     <>
+      <BreadcrumbJsonLd trail={[["Locations", "/locations"], [p.title, `/locations/${slug}`]]} />
       <PageHeader title={p.title} intro={`${p.area}, ${p.city}`} eyebrow={p.format === "WALL" ? "Wall" : "Screen"} />
       <Container className="py-12 sm:py-16">
         <div className="grid gap-10 lg:grid-cols-2">

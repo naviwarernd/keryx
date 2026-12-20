@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Discovery: `sitemap.xml` (canonical public marketing routes plus eligible published placements, built per request), `robots.txt` (always disallows `/admin`, `/api`, `/login`; outside production disallows everything and names no sitemap), per-page unique title, description and canonical, Open Graph and Twitter tags, and an `X-Robots-Tag: noindex, nofollow` header outside production.
+- Open Graph image generated at build time with `next/og` from the approved `keryx-stacked-for-dark.svg` logo (no new dependency, no text).
+- JSON-LD: Organization and WebSite on every page (contact point only when `NEXT_PUBLIC_CONTACT_EMAIL` is set), BreadcrumbList on nested pages, FAQPage on the home FAQ. Serialized with `<`, `>`, `&`, U+2028 and U+2029 escaped. No address, rating, price, Service, Product or Offer data.
+- Branded `not-found`, `error` and `global-error` pages that show no stack, message or digest.
+- Unit, integration and Playwright coverage for the builders, the sitemap eligibility and the preview-mode responses.
+
+### Changed
+- Default title is now "Keryx | Wall & Digital Screen Advertising in Greater Accra". The site origin is validated as https in production wherever metadata is built.
+
 ## [0.9.0] - 2026-12-22
 
 Task 9: notifications (Release A).

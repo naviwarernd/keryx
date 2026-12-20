@@ -117,3 +117,14 @@ test("no horizontal overflow at 320, 360, 768 and 1440", async ({ page }) => {
     await expectNoOverflow(page, path);
   }
 });
+
+test("sitemap lists a published placement and never an unpublished or private route", async ({ page }) => {
+  const f = await createPublished(page);
+  const body = await (await page.request.get("/sitemap.xml")).text();
+  expect(body).toContain(`/locations/${f.slug}</loc>`);
+  for (const hidden of ["/admin", "/api", "/login", "/privacy", "/terms"]) expect(body).not.toContain(`${hidden}<`);
+  const draftSlug = uniq("e2e-draft");
+  await createSite(page, uniq("e2e-site"));
+  await addWall(page, draftSlug, `Synthetic wall ${draftSlug}`);
+  expect(await (await page.request.get("/sitemap.xml")).text()).not.toContain(draftSlug);
+});

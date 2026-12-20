@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
 import { ContactOptions } from "@/components/ContactOptions";
 import { LeadForm } from "@/components/forms/LeadForm";
 import { PageHeader, Section } from "@/components/ui";
@@ -7,10 +8,7 @@ import { isPublicInventoryEnabled, isPublicLeadsEnabled } from "@/lib/env";
 import { getCaptchaConfig } from "@/modules/leads/captcha-config";
 import { resolvePreselection } from "@/modules/leads/form";
 
-export const metadata: Metadata = {
-  title: "Request a quote",
-  description: "Tell Keryx about your campaign. Wall and digital screen advertising in Greater Accra.",
-};
+export const metadata: Metadata = pageMetadata({ title: "Request a quote", description: "Tell Keryx about your campaign. Wall and digital screen advertising in Greater Accra.", path: "/request-quote" });
 
 // Flags and the catalog are read per request, never frozen at build time.
 export const dynamic = "force-dynamic";
