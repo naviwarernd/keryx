@@ -8,6 +8,7 @@ const SHOTS = [
   ["partners", "/partners"],
   // Flags-off build: the disabled mode of the enquiry pages.
   ["request-quote-disabled", "/request-quote"],
+  ["login", "/login"],
 ] as const;
 
 test.skip(!process.env.SCREENSHOTS, "set SCREENSHOTS=1 to capture docs/screenshots");

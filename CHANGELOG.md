@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+Task 6: staff authentication (Release A).
+
+### Added
+- Better Auth 1.7.31 with Google as the only provider, database sessions (7 days), verified email check, `staff` membership policy (ADMIN only), per-request revocation, `requireStaff` and `guardStaffRoute`, `/api/auth/[...all]`, and the owner-run `pnpm admin:bootstrap` script (see ADR 0002).
+- `/login`: staff sign in with a "Continue with Google" button. No public sign-up. `noindex`.
+- `/admin`: server-gated shell showing the signed-in staff identity and sign-out. Anonymous visitors are redirected to `/login`; signed-in users without verified, active ADMIN access see a denial state. Leads, Locations and Settings are stated as arriving in later tasks. Not linked from the public navigation.
+- `Cache-Control: private, no-store` on `/login` and `/admin`.
+- Tests: Vitest and integration tests for policy, bootstrap and revocation; Playwright for the anonymous redirect, `/login` with axe, and staff, non-staff, unverified and inactive sessions seeded into the disposable test database (`scripts/e2e-seed-session.ts`, `APP_ENV=test` only). Synthetic screenshots of login, admin and the denied state.
+- Docs: founder checklist for the Google OAuth client, redirect URIs, MFA and bootstrap.
+
+### Known limits
+- The live Google OAuth flow was not run (no external network in the sandbox). MFA is enforced by Google if the owner enables it; the app does not verify it.
+
 ## [0.5.0] - 2026-12-20
 
 Task 5: public forms (Release A). Forms are live only when `ENABLE_PUBLIC_LEADS` is exactly `true`.

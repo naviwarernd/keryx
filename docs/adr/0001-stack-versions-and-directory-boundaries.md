@@ -13,6 +13,7 @@ Keryx Release A is one deployable Next.js modular monolith on Vercel (Node 22). 
 | typescript | 5.9.3 | see decision below |
 | tailwindcss, @tailwindcss/postcss | 4.3.5 | |
 | zod | 4.6.7 | |
+| better-auth | 1.7.31 | installed in Task 6, see ADR 0002 |
 | server-only | 0.0.1 | |
 | eslint | 9.39.5 | see decision below |
 | eslint-config-next | 16.5.3 | |
@@ -68,7 +69,7 @@ Status: accepted. Versions are pinned exactly.
 | embedded-postgres | 18.7.0-beta.19 | dev, test-only, bundles PostgreSQL 18.7 |
 
 ### Peer check
-better-auth 1.7.31 peers (drizzle-orm ^0.45.2, drizzle-kit >=0.31.4, next ^16, pg ^8) are compatible with the installed versions. Better Auth is not installed yet. Its schema was generated with `@better-auth/cli` 1.4.21 in a scratch directory (only change: `timestamptz`). Task 6 must recheck against its pinned better-auth version.
+better-auth 1.7.31 peers (drizzle-orm ^0.45.2, drizzle-kit >=0.31.4, next ^16, pg ^8) are compatible with the installed versions. Better Auth is installed in Task 6 (ADR 0002). Its schema was generated with `@better-auth/cli` 1.4.21 in a scratch directory (only change: `timestamptz`). Task 6 must recheck against its pinned better-auth version.
 
 ### embedded-postgres beta label
 `embedded-postgres` is published only with a `-beta` tag, which conflicts with the no-prerelease rule from Task 1. It is used only by the integration test runner, never imported by app code, and its install script is allowed through `pnpm-workspace.yaml` `allowBuilds`. **It needs owner approval.** If rejected, remove it and run integration tests with `TEST_DATABASE_URL` only.
