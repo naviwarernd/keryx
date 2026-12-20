@@ -17,3 +17,8 @@ npm-debug.log*
 .DS_Store
 # vercel
 .vercel/
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/

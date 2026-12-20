@@ -76,8 +76,7 @@ export function SiteHeader() {
           aria-controls="mobile-menu"
           onClick={() => setOpen((value) => !value)}
         >
-          {open ? "Close" : "Menu"}
-          <span className="sr-only"> navigation</span>
+          Menu
         </button>
       </div>
 

@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+Task 3: public foundation (Release A).
+
+### Added
+- Shared layout: skip link, header with logo and responsive keyboard-accessible menu, footer, landmarks, visible focus, 48px touch targets and reduced-motion support.
+- Pages: `/`, `/advertise`, `/advertise/wall`, `/advertise/screens`, `/locations`, `/partners`, `/about`, `/contact`, `/privacy`, `/terms`, `/request-quote`.
+- `src/lib/catalog.ts`: `getPublicPlacements()` returns `[]` unless `ENABLE_PUBLIC_INVENTORY` is `true`, then only READY, published, readiness-verified and unexpired placements, selecting public fields only.
+- `src/lib/seo.ts`: robots helper. Indexing only when `APP_ENV=production`; privacy and terms are noindex in every environment.
+- Playwright e2e (`pnpm test:e2e`) with `@playwright/test` 1.66.1 and `@axe-core/playwright` 4.14.1: rendering, noindex, overflow at 320/360/768/1440, skip link, mobile menu, touch targets, empty locations state, axe (no serious or critical violations). Optional screenshot spec (`SCREENSHOTS=1`) and screenshots in `docs/screenshots/` at 360, 768 and 1440.
+
+### Decisions
+- `/request-quote` is a minimal honest page stating enquiries are not open yet, because the form belongs to a later task. CTAs link to it instead of being removed, so navigation stays stable. It shows contact details only if configured.
+- No `/resources` route: there is no reviewed content yet.
+- Contact email and WhatsApp render only when `NEXT_PUBLIC_CONTACT_EMAIL` / `NEXT_PUBLIC_WHATSAPP_NUMBER` are set. No prices, testimonials, partner logos, social links or legal identity.
+- Privacy and terms are marked draft and noindex until the founder approves them.
+
+### Test status
+- e2e ran locally with the sandbox's preinstalled Chromium headless shell (revision 1232) via `PLAYWRIGHT_CHROMIUM_EXECUTABLE`, because `playwright install chromium` could not download. CI must run `pnpm exec playwright install --with-deps chromium`.
+
 ## [0.2.0] - 2026-12-20
 
 Task 2: database foundation (Release A).

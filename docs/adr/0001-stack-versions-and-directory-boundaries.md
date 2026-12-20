@@ -83,3 +83,7 @@ better-auth 1.7.31 peers (drizzle-orm ^0.45.2, drizzle-kit >=0.31.4, next ^16, p
 
 ### Connection policy
 `DATABASE_URL` is the pooled application URL (small pool, `src/db/client.ts`). `DATABASE_MIGRATION_URL` is a direct, migration-only URL used by `drizzle.config.ts` and the migrate script. Neither is browser exposed or printed.
+
+## Task 3 additions: public site (v0.3.0)
+
+`@playwright/test` 1.66.1 and `@axe-core/playwright` 4.14.1 are pinned exactly as dev dependencies (Next lists `@playwright/test ^1.51.1` as an optional peer). Browsers are not committed; CI installs Chromium.
