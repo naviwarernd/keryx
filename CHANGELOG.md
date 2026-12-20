@@ -22,6 +22,9 @@ Task 3: public foundation (Release A).
 - No `/resources` route: there is no reviewed content yet.
 - Contact email and WhatsApp render only when `NEXT_PUBLIC_CONTACT_EMAIL` / `NEXT_PUBLIC_WHATSAPP_NUMBER` are set. No prices, testimonials, partner logos, social links or legal identity.
 - Privacy and terms are marked draft and noindex until the founder approves them.
+- Accepted interim: every call to action leads to `/request-quote`, which states enquiries are not open. The page opens with that message and the form arrives in Task 5. The contact page secondary button is labelled "Enquiries are not open yet".
+- The catalog degrades to the empty state (and logs only the error name) if the database read fails. The inventory flag is parsed by `isPublicInventoryEnabled()` in `src/lib/env.ts`, the same rule as the env schema.
+- Eligibility SQL is covered by `tests/integration/catalog.test.ts`; draft legal page noindex wiring by `src/app/legal-robots.test.ts`.
 
 ### Test status
 - e2e ran locally with the sandbox's preinstalled Chromium headless shell (revision 1232) via `PLAYWRIGHT_CHROMIUM_EXECUTABLE`, because `playwright install chromium` could not download. CI must run `pnpm exec playwright install --with-deps chromium`.

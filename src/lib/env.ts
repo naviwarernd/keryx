@@ -125,3 +125,8 @@ export function getAppEnv(): AppEnv {
   if (!parsed.success) throw new EnvError(["APP_ENV: must be one of " + APP_ENVS.join(", ")]);
   return parsed.data;
 }
+
+/** Shared flag accessor: true only for the literal "true", identical to the ENABLE_PUBLIC_INVENTORY schema rule. */
+export function isPublicInventoryEnabled(source: Record<string, string | undefined> = process.env): boolean {
+  return flag.parse(source.ENABLE_PUBLIC_INVENTORY) === true;
+}

@@ -21,7 +21,7 @@ export default function Contact() {
           <p>Contact details will be published here once they are confirmed. Keryx is not taking enquiries yet.</p>
         )}
         <ButtonLink href="/request-quote" variant="secondary">
-          Enquiry status
+          Enquiries are not open yet
         </ButtonLink>
       </Section>
     </>

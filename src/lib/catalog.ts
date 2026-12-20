@@ -1,7 +1,8 @@
 import "server-only";
 import { and, eq, gt, isNotNull } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { getDb, type Database } from "@/db/client";
 import { placement, site } from "@/db/schema";
+import { isPublicInventoryEnabled } from "@/lib/env";
 
 /** Public read model. Private site fields (internal name, private address and contact) are never selected. */
 export type PublicPlacement = {
@@ -21,8 +22,9 @@ export type CatalogDeps = {
   load?: (now: Date) => Promise<PublicPlacement[]>;
 };
 
-async function loadFromDatabase(now: Date): Promise<PublicPlacement[]> {
-  const rows = await getDb()
+/** Eligibility query. Exported for integration tests against a real database. */
+export async function queryPublicPlacements(db: Database, now: Date): Promise<PublicPlacement[]> {
+  const rows = await db
     .select({
       slug: placement.publicSlug,
       title: placement.publicTitle,
@@ -47,13 +49,21 @@ async function loadFromDatabase(now: Date): Promise<PublicPlacement[]> {
   return rows;
 }
 
+const loadFromDatabase = (now: Date) => queryPublicPlacements(getDb(), now);
+
 /**
  * Published placements eligible for public display. Returns [] unless ENABLE_PUBLIC_INVENTORY is "true",
- * and never touches the database when the flag is off.
+ * and never touches the database when the flag is off. A load failure degrades to [] (the empty state)
+ * and is logged without request or personal data.
  */
 export async function getPublicPlacements(deps: CatalogDeps = {}): Promise<PublicPlacement[]> {
-  const enabled = deps.inventoryEnabled ?? process.env.ENABLE_PUBLIC_INVENTORY === "true";
+  const enabled = deps.inventoryEnabled ?? isPublicInventoryEnabled();
   if (!enabled) return [];
   const load = deps.load ?? loadFromDatabase;
-  return load(deps.now ?? new Date());
+  try {
+    return await load(deps.now ?? new Date());
+  } catch (error) {
+    console.error("Public catalog load failed", error instanceof Error ? error.name : "unknown error");
+    return [];
+  }
 }

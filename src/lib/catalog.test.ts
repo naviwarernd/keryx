@@ -42,3 +42,15 @@ describe("getPublicPlacements", () => {
     expect(load).toHaveBeenCalledOnce();
   });
 });
+
+describe("getPublicPlacements failure handling", () => {
+  it("returns [] and logs only the error name when loading fails", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const load = vi.fn(async () => {
+      throw new Error("connect ECONNREFUSED secret-host");
+    });
+    expect(await getPublicPlacements({ inventoryEnabled: true, load })).toEqual([]);
+    expect(spy).toHaveBeenCalledWith("Public catalog load failed", "Error");
+    spy.mockRestore();
+  });
+});
