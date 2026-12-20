@@ -251,7 +251,7 @@ export async function createLead(request: Request, deps: LeadDeps = {}): Promise
 
     // 9. One transaction: idempotency claim, lead, outbox, audit, response. No network inside.
     const at = now();
-    const reference = await (async () => {
+    const committed = await (async () => {
       try {
         return await db.transaction(async (tx) => {
           const claimId = await claimIdempotency(tx, {
@@ -269,6 +269,14 @@ export async function createLead(request: Request, deps: LeadDeps = {}): Promise
             resourceId: created.id,
             recipientType: "STAFF",
           });
+          if (payload.email) {
+            await enqueueOutbox(tx, {
+              eventKey: `lead.ack:${created.id}`,
+              kind: "LEAD_ACK",
+              resourceId: created.id,
+              recipientType: "REQUESTER",
+            });
+          }
           await recordAuditEvent(tx, {
             actorType: "SYSTEM",
             entityType: "lead",
@@ -279,7 +287,7 @@ export async function createLead(request: Request, deps: LeadDeps = {}): Promise
           });
           const body = { data: { reference: created.reference, received: true }, requestId };
           await completeIdempotency(tx, claimId, 201, body);
-          return created.reference;
+          return { reference: created.reference, leadId: created.id };
         });
       } catch (error) {
         if (error instanceof IdempotencyLostError) return null;
@@ -287,14 +295,20 @@ export async function createLead(request: Request, deps: LeadDeps = {}): Promise
       }
     })();
 
-    if (reference === null) {
+    if (committed === null) {
       // A concurrent request with the same key committed first. Serve its recorded outcome.
       const winner = await findIdempotency(db, IDEMPOTENCY_SCOPE, key, now());
       return winner ? replay(winner, digest) : unavailable();
     }
 
+    const { reference, leadId } = committed;
     log("info", "leads.created", { reference });
-    return { status: 201, body: { data: { reference, received: true }, requestId }, headers: { "cache-control": "no-store", "x-request-id": requestId } };
+    return {
+      status: 201,
+      body: { data: { reference, received: true }, requestId },
+      headers: { "cache-control": "no-store", "x-request-id": requestId },
+      leadId,
+    };
   } catch (error) {
     log("error", "leads.create_failed", { errorName: error instanceof Error ? error.name : "unknown" });
     return unavailable();

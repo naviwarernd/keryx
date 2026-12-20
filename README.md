@@ -60,7 +60,7 @@ Schema lives in `src/db/schema/`, reviewed SQL migrations in `drizzle/` (committ
 - Without it, a throwaway embedded PostgreSQL 18 (`embedded-postgres`, a test-only devDependency) starts in a temp directory and is deleted afterwards. **This package is published only with a `-beta` tag and needs owner approval before it stays; it is never imported by app code.**
 - PostgreSQL refuses to run as root. When the runner is root (some containers), `tests/integration/run.ts` re-executes itself via `unshare -U --map-user=1000 --map-group=1001` with a temporary `HOME`. Set `KERYX_TEST_UID` and `KERYX_TEST_GID` if those ids do not exist. `unshare` must be available.
 
-Not built yet: notification delivery. The site is `noindex` unless `APP_ENV=production`. Stack versions and directory boundaries are recorded in `docs/adr/0001-stack-versions-and-directory-boundaries.md`.
+Notification delivery is built (see Email notifications below). The site is `noindex` unless `APP_ENV=production`. Stack versions and directory boundaries are recorded in `docs/adr/0001-stack-versions-and-directory-boundaries.md`.
 
 ### Public forms
 `/request-quote` (advertiser) and `/partners#enquire` (partner) show a form only when `ENABLE_PUBLIC_LEADS` is exactly `true` and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` is set; otherwise they show the "not open yet" copy and any configured contact options. A Cloudflare dummy site key (`1x00000000000000000000AA`) outside production uses the offline test adapter, so no Turnstile script loads. Optional query preselection: `?format=WALL|SCREEN|BOTH|UNSURE`, `?placement=<public slug>` (only with inventory enabled). UTM keys are read from the query string; term and content are not stored.
@@ -84,3 +84,17 @@ Catalog e2e: a third app (`scripts/e2e-catalog-server.ts`, port 3102, `ENABLE_PU
 
 ### End-to-end tests (Playwright)
 `pnpm test:e2e` builds the app, starts it on port 3100 with `APP_ENV=preview` and all flags off, and runs `tests/e2e` (project `chromium`). A second project, `chromium-leads`, runs `tests/e2e/leads` against a separate build (`.next-e2e-leads`, port 3101, `ENABLE_PUBLIC_LEADS=true`, `APP_ENV=test`, dummy Turnstile keys, `EMAIL_MODE=log`) started by `scripts/e2e-leads-server.ts` with a disposable PostgreSQL: a fresh database on `TEST_DATABASE_URL` if set, otherwise embedded-postgres. Each test uses its own `x-real-ip` so the 5 per 15 minutes rate budget is never shared. Install a browser first with `pnpm exec playwright install --with-deps chromium`. If browsers cannot be downloaded, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to a local Chromium or headless shell binary. A project `chromium-leads-empty` runs first, before any lead exists, to assert the empty states. Capture docs screenshots with `SCREENSHOTS=1 pnpm test:e2e tests/e2e/screenshots.spec.ts tests/e2e/leads/screenshots-admin.spec.ts tests/e2e/leads/empty`. The `chromium-leads` build also sets a throwaway `BETTER_AUTH_SECRET`; admin specs create synthetic users and signed session cookies through `scripts/e2e-seed-session.ts`, which uses the `APP_ENV=test` helper in `src/modules/identity/testing.ts`.
+
+## Email notifications
+
+Each new lead queues two transactional emails in the `outbox` table: an owner notification and a visitor acknowledgement (only when the visitor gave an email). Delivery is attempted right after the lead commits and is retried by a bounded worker with leases, backoff and a provider idempotency key. Failures never fail the lead submission. Logs hold event names, outbox ids and error codes only, never addresses or message text.
+
+| Variable | Purpose |
+| --- | --- |
+| `EMAIL_MODE` | `log` (default outside production, writes a log line and sends nothing) or `resend`. Production requires `resend` and refuses `log`. |
+| `RESEND_API_KEY` | Resend API key. Set in the host environment only. Required for `EMAIL_MODE=resend`. |
+| `EMAIL_FROM` | Sender address on a domain verified in Resend. Required for `EMAIL_MODE=resend`. |
+| `LEAD_NOTIFICATION_TO` | Owner mailbox that receives new lead notifications. Required for `EMAIL_MODE=resend`. |
+| `CRON_SECRET` | Optional, at least 32 random characters. Enables `GET /api/cron/outbox` (bearer auth, 25 rows per call). Unset means the endpoint answers 404. |
+
+Staff can see status on each lead, in the leads list, on the overview (with a pending over 30 minutes alert) and on `/admin/outbox`, and can retry failed or stuck items. Honest status: the Resend adapter was only tested against a mocked HTTP layer. No real email was sent from the development sandbox, so confirm delivery with one real test lead (`docs/06-founder-launch-checklist.md`). Details: `docs/adr/0003-email-delivery.md`.

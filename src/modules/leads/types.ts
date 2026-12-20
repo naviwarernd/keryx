@@ -34,6 +34,8 @@ export type ServiceResult = {
   status: number;
   body: unknown;
   headers?: Record<string, string>;
+  /** Set only for a freshly created lead (not for replays), so the route can start delivery after commit. */
+  leadId?: string;
 };
 
 export type LeadCreated = { reference: string; received: true };

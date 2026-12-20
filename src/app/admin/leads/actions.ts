@@ -6,7 +6,8 @@ import { getDb } from "@/db/client";
 import { AdminError } from "@/modules/admin/errors";
 import { addNote, updateLead } from "@/modules/leads/admin-service";
 import { isUuid } from "@/modules/leads/query";
-import { retryOutbox } from "@/modules/notifications/admin-service";
+import { deliverForLead } from "@/modules/notifications/dispatch";
+import { outboxResourceId, retryOutbox } from "@/modules/notifications/admin-service";
 
 // Server actions call the same services as the Route Handlers. Next.js checks the Origin header of
 // action posts; the service re-verifies the staff row in the database as well.
@@ -83,5 +84,13 @@ export async function addNoteAction(data: FormData): Promise<void> {
 export async function retryOutboxAction(data: FormData): Promise<void> {
   const id = leadIdOf(data);
   const staff = await requirePageStaff();
-  await run(id, "retried", () => retryOutbox(getDb(), staff, text(data, "outboxId")));
+  const outboxId = text(data, "outboxId");
+  await run(id, "retried", async () => {
+    const db = getDb();
+    // The row must belong to the lead being viewed. A mismatch is reported as not found.
+    if ((await outboxResourceId(db, outboxId)) !== id) throw new AdminError("NOT_FOUND", "Notification not found.");
+    await retryOutbox(db, staff, outboxId);
+    // Optional immediate attempt. Never throws; the worker picks it up otherwise.
+    await deliverForLead(id);
+  });
 }

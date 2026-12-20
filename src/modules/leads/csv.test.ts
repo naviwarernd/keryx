@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import { csvField, sanitizeCsvCell, toCsv } from "./csv";
 
 describe("csv", () => {
-  it.each(["=1+1", "+233200000000", "-1", "@SUM(A1)", "\tcmd", "\rcmd"])("neutralizes %j", (cell) => {
+  it.each(["=1+1", "+1+1", "+cmd|x", "+12345", "+1234567890123456", "+233 200000000", "+233200000000\n", "-1", "@SUM(A1)", "\tcmd", "\rcmd"])("neutralizes %j", (cell) => {
     expect(sanitizeCsvCell(cell)).toBe(`'${cell}`);
+  });
+  it.each(["+233200000000", "+12345678", "+123456789012345"])("keeps strict E.164 %s as text", (cell) => {
+    expect(sanitizeCsvCell(cell)).toBe(cell);
   });
   it("leaves safe cells alone and blanks null", () => {
     expect(sanitizeCsvCell("Ama")).toBe("Ama");

@@ -5,6 +5,7 @@ import { formatDate, formatDateTime, label } from "@/components/admin/format";
 import { inputClass, labelClass, linkClass, panelClass, primaryButtonClass, secondaryButtonClass } from "@/components/admin/styles";
 import { getDb } from "@/db/client";
 import { DRAFT_ROBOTS } from "@/lib/seo";
+import { notificationSummaryForLeads, type LeadNotificationSummary } from "@/modules/notifications/admin-service";
 import { listLeads } from "@/modules/leads/admin-service";
 import { LEAD_STATES, LEAD_TYPES } from "@/modules/leads/constants";
 import { decodeCursor, encodeCursor, parseLeadListQuery, type LeadFilters } from "@/modules/leads/query";
@@ -37,6 +38,11 @@ function href(filters: LeadFilters, extra: { cursor?: string; trail?: string[] }
   if (extra.trail?.length) params.set("trail", writeTrail(extra.trail));
   const qs = params.toString();
   return qs ? `/admin/leads?${qs}` : "/admin/leads";
+}
+
+function MailBadge({ summary }: { summary: LeadNotificationSummary | undefined }) {
+  const text = !summary ? "No email" : summary.failed > 0 ? "Email failed" : summary.pending > 0 ? "Email pending" : "Email sent";
+  return <span className="inline-block rounded border border-midnight/40 px-2 py-0.5 text-sm">{text}</span>;
 }
 
 function StateBadge({ state }: { state: string }) {
@@ -96,6 +102,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
   const { filters, cursor } = parsed.data;
   const { items, nextCursor } = await listLeads(getDb(), staff, parsed.data);
+  const mail = await notificationSummaryForLeads(getDb(), staff, items.map((l) => l.id));
   const trail = readTrail(first(raw.trail));
   const currentCursor = cursor ? encodeCursor(cursor) : "";
   const previous = trail.length > 0 ? href(filters, { cursor: trail[trail.length - 1] || undefined, trail: trail.slice(0, -1) }) : null;
@@ -127,6 +134,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                 <th scope="col" className="py-2 pr-3">Type</th>
                 <th scope="col" className="py-2 pr-3">State</th>
                 <th scope="col" className="py-2 pr-3">Interest</th>
+                <th scope="col" className="py-2 pr-3">Notification</th>
                 <th scope="col" className="py-2 pr-3">Follow-up</th>
                 <th scope="col" className="py-2">Received</th>
               </tr>
@@ -141,6 +149,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                   <td className="py-3 pr-3">{label(l.type)}</td>
                   <td className="py-3 pr-3"><StateBadge state={l.state} /></td>
                   <td className="py-3 pr-3">{label(l.productInterest)}{l.area ? <><br /><span className="text-sm">{l.area}</span></> : null}</td>
+                  <td className="py-3 pr-3"><MailBadge summary={mail.get(l.id)} /></td>
                   <td className="py-3 pr-3">{formatDate(l.followUpAt)}</td>
                   <td className="py-3">{formatDateTime(l.createdAt)}</td>
                 </tr>
@@ -160,6 +169,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                 <dl className="mt-2 grid grid-cols-2 gap-2 text-sm">
                   <div><dt className="font-semibold">Type</dt><dd>{label(l.type)}</dd></div>
                   <div><dt className="font-semibold">Interest</dt><dd>{label(l.productInterest)}</dd></div>
+                  <div><dt className="font-semibold">Notification</dt><dd><MailBadge summary={mail.get(l.id)} /></dd></div>
                   <div><dt className="font-semibold">Follow-up</dt><dd>{formatDate(l.followUpAt)}</dd></div>
                   <div><dt className="font-semibold">Received</dt><dd>{formatDateTime(l.createdAt)}</dd></div>
                 </dl>
