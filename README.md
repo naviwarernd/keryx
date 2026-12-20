@@ -138,3 +138,7 @@ Version 0.12.0 adds only the Release B database foundation (tasks B0 and B1): ad
 - The database arbitrates availability: an exclusion constraint on `reservation` stops two active (HELD or COMMITTED) reservations from overlapping on one inventory unit, with `[start, end)` whole-day ranges. It needs the `btree_gist` extension, verified on the embedded PostgreSQL used by tests only. Verify it on Neon before deploying Release B.
 - Decisions and open owner items: `docs/adr/0004` to `0006` and `docs/release-b-readiness.md`. B0 (founder readiness) stays open; B1 is done at the schema level.
 - `pnpm db:rehearse` covers the upgrade from the v0.11.0 schema (migrations 0000 and 0001) to the Release B migrations with data preserved.
+
+### B2 portal access (backend, unreleased)
+
+The organizations, invitation and membership services and API routes exist behind `ENABLE_PILOT_PORTAL`, which `src/lib/env.ts` now accepts only when `APP_ENV` is development, test or preview (production still rejects `true`). With the flag off every portal and organization route answers 404 before reading anything. There are no portal pages yet and no email delivery: staff copy the one-time token from the invite response and hand it over manually. See `docs/adr/0007`.

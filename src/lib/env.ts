@@ -51,8 +51,11 @@ const envSchema = z
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
     const production = env.APP_ENV === "production";
 
-    // Release A has no advertiser portal.
-    if (env.ENABLE_PILOT_PORTAL) fail("ENABLE_PILOT_PORTAL", "must be false in Release A");
+    // The advertiser portal is a Release B pilot feature. It may run in development, test and preview only.
+    // Production keeps it off until B12 and explicit founder approval (see docs/adr/0007).
+    if (env.ENABLE_PILOT_PORTAL && production) {
+      fail("ENABLE_PILOT_PORTAL", "must be false in production until B12 and founder approval");
+    }
 
     // Previews never deliver live email: they may hold test data and share no real recipients.
     if (env.APP_ENV === "preview" && env.EMAIL_MODE === "resend") {
@@ -147,4 +150,15 @@ export function isPublicInventoryEnabled(source: Record<string, string | undefin
 /** Shared flag accessor for public lead capture: true only for the literal "true". */
 export function isPublicLeadsEnabled(source: Record<string, string | undefined> = process.env): boolean {
   return flag.parse(source.ENABLE_PUBLIC_LEADS) === true;
+}
+
+/**
+ * Server-side advertiser portal gate. Fails closed: true only for the literal "true" AND an APP_ENV that is
+ * development, test or preview. Production always reads as off, even if env validation was never run.
+ * Every portal route, page and action calls this before any database read.
+ */
+export function isPilotPortalEnabled(source: Record<string, string | undefined> = process.env): boolean {
+  if (flag.parse(source.ENABLE_PILOT_PORTAL) !== true) return false;
+  const appEnv = source.APP_ENV === undefined || source.APP_ENV === "" ? "development" : source.APP_ENV;
+  return appEnv === "development" || appEnv === "test" || appEnv === "preview";
 }

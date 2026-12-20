@@ -42,7 +42,7 @@ describe("buildSitemap", () => {
   it("lists marketing routes and eligible placements only", () => {
     const urls = buildSitemap(ORIGIN, ["b-wall", "a-screen"]).map((e) => e.url);
     expect(urls).toEqual([...MARKETING_ROUTES.map((p) => (p === "/" ? `${ORIGIN}/` : `${ORIGIN}${p}`)), `${ORIGIN}/locations/a-screen`, `${ORIGIN}/locations/b-wall`]);
-    for (const hidden of ["/login", "/admin", "/api", "/privacy", "/terms"]) expect(urls.some((u) => u.includes(hidden))).toBe(false);
+    for (const hidden of ["/login", "/admin", "/portal", "/api", "/privacy", "/terms"]) expect(urls.some((u) => u.includes(hidden))).toBe(false);
   });
   it("adds no placement URLs for an empty catalog and de-duplicates", () => {
     expect(buildSitemap(ORIGIN, [])).toHaveLength(MARKETING_ROUTES.length);
@@ -55,11 +55,12 @@ describe("buildRobots", () => {
     const r = buildRobots("production", ORIGIN);
     expect(r.sitemap).toBe(`${ORIGIN}/sitemap.xml`);
     expect(r.rules).toEqual([{ userAgent: "*", allow: "/", disallow: [...DISALLOWED_ALWAYS] }]);
+    expect(DISALLOWED_ALWAYS).toContain("/portal");
   });
   it.each(["development", "preview", "test"])("%s disallows everything and has no sitemap", (env) => {
     const r = buildRobots(env, "http://localhost:3000");
     expect(r.sitemap).toBeUndefined();
-    expect(r.rules).toEqual([{ userAgent: "*", disallow: ["/admin", "/api", "/login", "/"] }]);
+    expect(r.rules).toEqual([{ userAgent: "*", disallow: ["/admin", "/api", "/login", "/portal", "/"] }]);
   });
 });
 

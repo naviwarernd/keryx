@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 
 /**
  * Canonical public marketing routes. /request-quote is included: it is a public, indexable conversion page
- * whose canonical URL ignores the optional ?placement prefill. /login, /admin, /api and the draft /privacy and
+ * whose canonical URL ignores the optional ?placement prefill. /login, /admin, /portal, /api and the draft /privacy and
  * /terms pages are never listed.
  */
 export const MARKETING_ROUTES = [
@@ -24,7 +24,7 @@ export function buildSitemap(origin: string, placementSlugs: readonly string[]):
   return [...marketing, ...unique.map((slug) => ({ url: `${origin}/locations/${slug}` }))];
 }
 
-export const DISALLOWED_ALWAYS = ["/admin", "/api", "/login"] as const;
+export const DISALLOWED_ALWAYS = ["/admin", "/api", "/login", "/portal"] as const;
 
 /**
  * robots.txt is a crawler hint, not access control. Admin and API routes are protected by authentication,

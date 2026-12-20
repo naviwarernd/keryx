@@ -56,4 +56,13 @@ describe("security headers", () => {
       expect(rules.find((r) => r.source === source)?.headers).toEqual([{ key: "Cache-Control", value: "private, no-store" }]);
     }
   });
+
+  it("keeps the portal private, unindexed and referrer-free on the accept page", () => {
+    const rules = buildHeaderRules({ appEnv: "production" });
+    for (const source of ["/portal", "/portal/:path*", "/api/v1/portal/:path*"]) {
+      expect(rules.find((r) => r.source === source)?.headers).toEqual([{ key: "Cache-Control", value: "private, no-store" }]);
+    }
+    expect(rules.find((r) => r.source === "/portal/:path*" && r.headers[0]?.key === "X-Robots-Tag")?.headers).toEqual([{ key: "X-Robots-Tag", value: "noindex, nofollow" }]);
+    expect(rules.find((r) => r.source === "/portal/accept")?.headers).toEqual([{ key: "Referrer-Policy", value: "no-referrer" }]);
+  });
 });

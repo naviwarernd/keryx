@@ -3,7 +3,7 @@
 Date of review: recorded with the Release B foundation work. Source checklist: `docs/06-founder-launch-checklist.md`, section "Before building and operating Release B". Decisions: `docs/adr/0004` to `0006`.
 
 ## Status
-- Schema and code for Release B are built behind `ENABLE_PILOT_PORTAL=false` and tested with synthetic fixtures only. `src/lib/env.ts` still rejects `ENABLE_PILOT_PORTAL=true`.
+- Schema and code for Release B are built behind `ENABLE_PILOT_PORTAL=false` and tested with synthetic fixtures only. `src/lib/env.ts` accepts `ENABLE_PILOT_PORTAL=true` outside production only (B2, ADR 0007).
 - Building was authorized by the repository owner. That authorization is not evidence that any physical or commercial readiness item is met. All items below are open until the founder supplies evidence.
 - B8 (CMS and hardware validation) and B12 (field acceptance and production rollout) cannot be completed by software. They stay open.
 - Nothing here is a live client, price, booking or metric. Fixtures are synthetic.

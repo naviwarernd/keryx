@@ -118,7 +118,7 @@ Rules enforced at startup by `src/lib/env.ts`:
 
 - `APP_ENV=preview` accepts `EMAIL_MODE=log`, Turnstile test keys and http origins, and rejects `EMAIL_MODE=resend`. Previews never deliver live email.
 - `APP_ENV=production` rejects `EMAIL_MODE=log`, Turnstile test keys and non-https origins.
-- `ENABLE_PILOT_PORTAL=true` is rejected everywhere in Release A.
+- `ENABLE_PILOT_PORTAL=true` is allowed in development, test and preview only and is rejected in production until B12 and founder approval (ADR 0007).
 
 ### Seeding
 

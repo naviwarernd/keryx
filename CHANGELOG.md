@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+Release B, task B2 (portal access, backend). The portal is behind `ENABLE_PILOT_PORTAL` (allowed in development, test and preview, rejected in production). No pages yet.
+
+### Added
+- `src/modules/organizations`: organizations, single-use invitations (32-byte token, SHA-256 digest only, 72 hour expiry, shown once, no email), acceptance with verified email match, membership revocation with conditional session deletion, all audited without PII or tokens.
+- Member policy and loader in `src/modules/identity/membership-*.ts` (separate from staff access), with a pure capability helper (VIEWER read only, ADMIN may upload and renew) and organization-scoped query helpers.
+- Routes: `/api/v1/admin/organizations` (list, create), `/[id]` (show), `/[id]/invite`, `/[id]/invitations/[invId]/revoke`, `/[id]/members/[userId]/revoke`, and `POST /api/v1/portal/invitations/accept` (token in the body).
+- `/portal` is disallowed in `robots.txt`, noindex, `private, no-store`; `/portal/accept` sends `Referrer-Policy: no-referrer`.
+- `docs/adr/0007`, unit tests and real-PostgreSQL integration tests (`tests/integration/portal-*.test.ts`).
+
+### Changed
+- `ENABLE_PILOT_PORTAL=true` is accepted when `APP_ENV` is development, test or preview; production still rejects it. `isPilotPortalEnabled()` fails closed.
+
 ## [0.12.0] - 2026-12-21
 
 Release B, tasks B0 and B1 (foundation). Schema and database tests only. Nothing in Release B is user-facing or enabled: there is no service code, route, page or module for it, and `ENABLE_PILOT_PORTAL` is still rejected by `src/lib/env.ts`.
