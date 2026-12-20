@@ -34,7 +34,7 @@ test("lead detail shows notification status, attempts and next attempt without e
   const email = `notify-${randomBytes(4).toString("hex")}@example.test`;
   const lead = await insertLead({ email });
   await addOutbox(lead.id, { state: "PENDING", attempts: 1, createdMinutesAgo: 5 });
-  await addOutbox(lead.id, { kind: "LEAD_ACK", recipientType: "VISITOR", state: "FAILED", attempts: 5, error: "PROVIDER_5XX" });
+  await addOutbox(lead.id, { kind: "LEAD_ACK", recipientType: "REQUESTER", state: "FAILED", attempts: 5, error: "PROVIDER_5XX" });
   await page.goto(`/admin/leads/${lead.id}`);
   const section = page.getByRole("region", { name: "Notifications" });
   await expect(section.getByText("Pending", { exact: true })).toBeVisible();
@@ -49,7 +49,7 @@ test("lead detail shows notification status, attempts and next attempt without e
 test("manual retry of a failed notification re-queues it and reports it on the lead page", async ({ page, context }) => {
   await signIn(context);
   const lead = await insertLead();
-  const id = await addOutbox(lead.id, { kind: "LEAD_ACK", recipientType: "VISITOR", state: "FAILED", attempts: 5, error: "PROVIDER_5XX" });
+  const id = await addOutbox(lead.id, { kind: "LEAD_ACK", recipientType: "REQUESTER", state: "FAILED", attempts: 5, error: "PROVIDER_5XX" });
   await page.goto(`/admin/leads/${lead.id}`);
   await page.getByRole("region", { name: "Notifications" }).getByRole("button", { name: "Retry" }).click();
   await expect(page.getByRole("status")).toContainText("Notification re-queued");
@@ -98,7 +98,7 @@ test.describe("screenshots", () => {
       await page.setViewportSize({ width, height: 900 });
       const lead = await insertLead({ name: "Ama Synthetic", organization: "Synthetic Test Co", email: "ama.synthetic@example.test" });
       await addOutbox(lead.id, { state: "PENDING", attempts: 1, createdMinutesAgo: 45 });
-      await addOutbox(lead.id, { kind: "LEAD_ACK", recipientType: "VISITOR", state: "FAILED", attempts: 5, error: "PROVIDER_5XX" });
+      await addOutbox(lead.id, { kind: "LEAD_ACK", recipientType: "REQUESTER", state: "FAILED", attempts: 5, error: "PROVIDER_5XX" });
       await page.goto(`/admin/leads/${lead.id}`);
       await page.screenshot({ path: `docs/screenshots/admin-notifications-lead-${width}.png`, fullPage: true });
       await page.goto("/admin");

@@ -16,6 +16,15 @@ export function mapResendStatus(status: number): EmailSendError {
   return new EmailSendError("PROVIDER_ERROR");
 }
 
+async function readErrorName(response: Response): Promise<string | null> {
+  try {
+    const name = ((await response.json()) as { name?: unknown }).name;
+    return typeof name === "string" ? name : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Resend over plain fetch (ADR 0003). One endpoint, the `Idempotency-Key` header carries the outbox
  * event_key so a retry after an ambiguous failure cannot deliver twice.
@@ -53,7 +62,15 @@ export class ResendEmailAdapter implements EmailAdapter {
       const name = error instanceof Error ? error.name : "";
       throw new EmailSendError(name === "TimeoutError" || name === "AbortError" ? "PROVIDER_TIMEOUT" : "PROVIDER_NETWORK");
     }
-    if (!response.ok) throw mapResendStatus(response.status);
+    if (!response.ok) {
+      // Resend documents two 409s. A key reused with a different payload (invalid_idempotent_request)
+      // fails identically every time, so it is permanent. A concurrent request with the same key is transient.
+      // Only a fixed error name is read from the body, never stored or logged.
+      if (response.status === 409 && (await readErrorName(response)) === "invalid_idempotent_request") {
+        throw new EmailSendError("PROVIDER_CONFLICT", true);
+      }
+      throw mapResendStatus(response.status);
+    }
     let id: unknown;
     try {
       id = ((await response.json()) as { id?: unknown }).id;

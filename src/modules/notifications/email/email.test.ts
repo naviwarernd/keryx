@@ -40,6 +40,13 @@ describe("ResendEmailAdapter (mocked fetch, the real API is not called)", () => 
     expect(mapResendStatus(status).code).toBe(code);
   });
 
+  it("treats a 409 payload mismatch as permanent and a concurrent 409 as transient", async () => {
+    const mismatch = new ResendEmailAdapter({ apiKey: "k", from: "f" }, async () => json({ name: "invalid_idempotent_request", message: "x" }, 409));
+    await expect(mismatch.send(msg)).rejects.toMatchObject({ code: "PROVIDER_CONFLICT", permanent: true });
+    const concurrent = new ResendEmailAdapter({ apiKey: "k", from: "f" }, async () => json({ name: "concurrent_idempotent_requests", message: "x" }, 409));
+    await expect(concurrent.send(msg)).rejects.toMatchObject({ code: "PROVIDER_CONFLICT", permanent: false });
+  });
+
   it("maps network and timeout failures and bad success bodies", async () => {
     const net = new ResendEmailAdapter({ apiKey: "k", from: "f" }, async () => { throw new TypeError("boom to visitor@example.test"); });
     await expect(net.send(msg)).rejects.toMatchObject({ code: "PROVIDER_NETWORK" });
