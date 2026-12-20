@@ -1,5 +1,6 @@
 "use client";
 
+import "@/lib/zod-jitless";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import type { CaptchaConfig } from "@/modules/leads/captcha-config";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildCsp, buildHeaderRules, NO_STORE_SOURCES } from "./security-headers";
 
 const global = (appEnv: string | undefined, development = false) =>
-  Object.fromEntries(buildHeaderRules({ appEnv, development })[0].headers.map((h) => [h.key, h.value]));
+  Object.fromEntries(buildHeaderRules({ appEnv, development })[0]!.headers.map((h) => [h.key, h.value]));
 
 describe("security headers", () => {
   it("builds a strict production CSP", () => {
