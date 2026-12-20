@@ -24,8 +24,16 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], launchOptions: { executablePath } },
     },
     {
+      // Runs first, while the disposable database has no leads, to prove the honest empty states.
+      name: "chromium-leads-empty",
+      testMatch: "**/leads/empty/*.spec.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: leadsBaseURL, launchOptions: { executablePath } },
+    },
+    {
       name: "chromium-leads",
       testMatch: "**/leads/**/*.spec.ts",
+      testIgnore: "**/leads/empty/**",
+      dependencies: ["chromium-leads-empty"],
       use: { ...devices["Desktop Chrome"], baseURL: leadsBaseURL, launchOptions: { executablePath } },
     },
   ],
