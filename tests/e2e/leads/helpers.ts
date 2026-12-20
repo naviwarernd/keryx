@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, test as base, type Page } from "@playwright/test";
 import { Pool } from "pg";
 
-type DbInfo = { databaseUrl: string; origin: string };
+type DbInfo = { databaseUrl: string; origin: string; authSecret: string };
 
 /** Written by scripts/e2e-leads-server.ts once its disposable database is migrated and the app is built. */
 export function dbInfo(): DbInfo {

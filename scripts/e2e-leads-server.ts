@@ -93,6 +93,7 @@ async function main(): Promise<void> {
   }
 
   const origin = `http://127.0.0.1:${PORT}`;
+  const authSecret = randomBytes(32).toString("hex");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     NEXT_DIST_DIR: DIST_DIR,
@@ -109,10 +110,12 @@ async function main(): Promise<void> {
     RATE_LIMIT_HMAC_SECRET: randomBytes(32).toString("hex"),
     NEXT_PUBLIC_CONTACT_EMAIL: "",
     NEXT_PUBLIC_WHATSAPP_NUMBER: "",
+    // Throwaway, local only. No Google client: sign-in is never attempted, specs seed sessions instead.
+    BETTER_AUTH_SECRET: authSecret,
   };
   const next = join("node_modules", "next", "dist", "bin", "next");
   if ((await run([next, "build"], env)) !== 0) return void (await shutdown(1));
-  writeFileSync(DB_INFO_FILE, JSON.stringify({ databaseUrl, origin }));
+  writeFileSync(DB_INFO_FILE, JSON.stringify({ databaseUrl, origin, authSecret }));
   state.server = spawn(process.execPath, [next, "start", "--port", String(PORT), "--hostname", "127.0.0.1"], { stdio: "inherit", env });
   state.server.on("exit", (code) => void shutdown(code ?? 0));
 }

@@ -7,6 +7,14 @@ No placeholder facts are approved merely because the developer generated them. D
 - [ ] Confirm intended repo owner (private), owner account(s), initial staff identity, development auth account and Vercel organization. User alone enters secrets in provider dashboards; no credentials in chat/repo. Confirm scope and costs of tools.
 - [ ] Keep final brand kit in [Brand Assets](https://drive.google.com/drive/folders/1C6qkwvbZQbo0qm5J3w5IdvumenZibaBD); proposed type and tagline are already in kit. Approve marketing photos/illustrations and rights, or use transparent truthful empty state.
 
+## Staff sign-in setup (Task 6)
+- [ ] In Google Cloud Console create an OAuth client (type: Web application). Enter the client ID and secret only in the provider dashboard or environment settings, never in chat or the repo.
+- [ ] Add authorized redirect URIs for each environment: `http://localhost:3000/api/auth/callback/google` (local), `https://<preview host>/api/auth/callback/google` (preview) and `https://<production domain>/api/auth/callback/google` (production). Set `BETTER_AUTH_URL` to the matching origin per environment.
+- [ ] Set `BETTER_AUTH_SECRET` (32+ random characters, different from `RATE_LIMIT_HMAC_SECRET`), `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` per environment.
+- [ ] Turn on 2-Step Verification (MFA) for the admin Google account. Google enforces it; the app does not check or claim it.
+- [ ] Sign in once at `/login` with that account (you will see the denial state, which is expected), then run `pnpm admin:bootstrap --email <that verified email>` against the target database.
+- [ ] Note: the live Google flow could not be exercised in the development sandbox. Verify it yourself in preview before relying on it.
+
 ## Before real data or live marketing/lead capture (A1)
 - [ ] Confirm business registration/name/legal form and principal address, applicable ORC/GRA/BOP/employer obligations and lawful ability to advertise. Obtain Ghana DPC registration and guidance, actual privacy policy, methods for requests/corrections/deletion, legitimate basis and optional marketing consent, processor/cross-border assessment, retention policy. Confirm privacy contact; no personal details fabricated.
 - [ ] Confirm actual contact email/WhatsApp/phone, business email verified domain, owner notification address and approved copy/expectation. No real lead capture or tracking before approvals; disable tracking by default.
