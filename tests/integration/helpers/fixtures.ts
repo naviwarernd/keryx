@@ -1,17 +1,19 @@
 import { randomBytes } from "node:crypto";
 import type { Pool } from "pg";
 
-export async function expectPgError(promise: Promise<unknown>, code: string, constraint?: string): Promise<void> {
+export async function expectPgError(promise: Promise<unknown>, code: string | readonly string[], constraint?: string): Promise<void> {
+  const codes = typeof code === "string" ? [code] : code;
+  const label = codes.join("|");
   try {
     await promise;
   } catch (error) {
     const e = error as { code?: string; constraint?: string; message?: string };
-    if (e.code !== code || (constraint && e.constraint !== constraint)) {
-      throw new Error(`Expected Postgres error ${code}${constraint ? ` (${constraint})` : ""}, got ${e.code} (${e.constraint ?? e.message})`);
+    if (!codes.includes(e.code ?? "") || (constraint && e.constraint !== constraint)) {
+      throw new Error(`Expected Postgres error ${label}${constraint ? ` (${constraint})` : ""}, got ${e.code} (${e.constraint ?? e.message})`);
     }
     return;
   }
-  throw new Error(`Expected Postgres error ${code}${constraint ? ` (${constraint})` : ""}, but the statement succeeded`);
+  throw new Error(`Expected Postgres error ${label}${constraint ? ` (${constraint})` : ""}, but the statement succeeded`);
 }
 
 export const PG = {
@@ -19,6 +21,9 @@ export const PG = {
   check: "23514",
   integrity: "23000",
   foreignKey: "23503",
+  // ON DELETE RESTRICT raises 23001 (restrict_violation) or 23503 (foreign_key_violation)
+  // depending on the PostgreSQL major version, so accept both and assert the constraint name.
+  restrict: ["23001", "23503"],
 } as const;
 
 export const randomReference = (): string => `KX-${randomBytes(4).toString("hex").toUpperCase()}`;

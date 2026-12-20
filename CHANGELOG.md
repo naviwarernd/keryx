@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-21
+
+Release B, tasks B0 and B1 (foundation). Schema and database tests only. Nothing in Release B is user-facing or enabled: there is no service code, route, page or module for it, and `ENABLE_PILOT_PORTAL` is still rejected by `src/lib/env.ts`.
+
+### Added
+- Migration `0002_release_b_schema` (generated): organization, membership, invitation, inventory_unit, quote, quote_line, booking, booking_line, reservation, creative_version, file_asset, invoice, payment_record, delivery_event, evidence, incident, report and settlement, with UUID keys, `timestamptz`, optimistic `version` columns, integer pesewas (GHS), text enums with CHECK constraints, unique indexes and restricting foreign keys. Drizzle schema in `src/db/schema/{tenancy,inventory,commercial,delivery}.ts`.
+- Migration `0003_release_b_constraints` (hand written, reviewed): `btree_gist`, `reservation_positive_range`, the `reservation_active_exclusion` constraint (active HELD or COMMITTED rows exclusive per unit and `[start, end)` date range), a sellable-unit guard on reservations, and immutability triggers for accepted quotes and their lines, booking lines, creative bytes, invoices (void is final), payment records and published report revisions. A booking can only be created from an accepted, non-conditional quote of the same organization.
+- Integration tests: empty apply, upgrade from the v0.11.0 schema (0000+0001) with synthetic rows preserved, exclusion constraint including concurrent holds, owner-column, check, unique, foreign key and trigger tests, and least-privilege role coverage of the new tables.
+- `pnpm db:rehearse` now also upgrades the real v0.11.0 migration set to the latest with data present, checks the exclusion constraint and triggers, and includes them in the backup and restore check.
+
+### Changed
+- `docs/05-deployment-and-qa.md` GRANT guidance and rehearsal description cover the Release B tables; `docs/adr/0006` records the schema decisions; `docs/03-data-and-api.md` lists where B1 column choices go beyond the table.
+- README gains a "Release B status" section.
+
+### Fixed
+- Integration tests no longer depend on the PostgreSQL major version for `ON DELETE RESTRICT` violations. CI (PostgreSQL 17) reported SQLSTATE 23503 where the embedded PostgreSQL 18.7 reports 23001. `expectPgError` now accepts a list of codes, and `PG.restrict` (23001 or 23503) is used for every restrict assertion, which still names the exact constraint. No schema constraint was changed.
+
+### Known gaps
+- Integration tests were run locally only on embedded PostgreSQL 18.7. PostgreSQL 17 is exercised only by CI.
+- `btree_gist` is verified only on the embedded PostgreSQL used by the tests (v1.8). It is not verified on Neon. Run `CREATE EXTENSION btree_gist` and `pnpm db:rehearse` on the real provider before any Release B deployment.
+- Backup and restore stays NOT VERIFIED where `pg_dump` is unavailable (as in the sandbox).
+- B0 stays open: physical readiness, hardware, commercial terms and the customer sign-in method are unproven owner items (`docs/release-b-readiness.md`).
+- Rules that need service logic (for example quote line totals matching the quote totals, unit count equal to approved capacity, organization match between lines) are not database constraints yet. `delivery_event` and `evidence` are not append-only because docs/03 does not fix a correction policy.
+
 ## [0.11.0] - 2026-12-20
 
 Task 11: preview readiness, repository side (Release A). Deployment is pending the founder; nothing was deployed.

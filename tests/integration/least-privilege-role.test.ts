@@ -8,6 +8,7 @@ import { addNote, updateLead } from "../../src/modules/leads/admin-service";
 import { createLead } from "../../src/modules/leads/service";
 import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
 import { insertLead, insertStaff } from "./helpers/fixtures";
+import { insertBookingFixture, insertQuoteFixture, insertQuoteLine, insertUnit } from "./helpers/release-b";
 
 /**
  * The recommended runtime role (see docs/05-deployment-and-qa.md): LOGIN, no ownership, no DDL, and only
@@ -113,6 +114,39 @@ describe("least-privilege runtime role", () => {
     for (const statement of ddl) expect(await sqlState(rolePool.query(statement)), statement).toBe(PERMISSION_DENIED);
     const triggers = (await database.pool.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname IN ('audit_event_append_only','lead_note_append_only') AND tgenabled = 'O'`)).rows[0].n;
     expect(triggers).toBe(2);
+  });
+
+  it("uses the Release B tables as that role: writes, exclusion constraint and immutability triggers hold", async () => {
+    const f = await insertQuoteFixture(database.pool);
+    const unitId = await insertUnit(database.pool, f.placementId, "WALL-1");
+    const second = await insertQuoteLine(database.pool, f.quoteId, f.placementId);
+    const hold = (line: string) =>
+      rolePool.query(`INSERT INTO reservation (inventory_unit_id, quote_line_id, start_date, end_date, state, hold_expires_at) VALUES ($1, $2, '2031-05-01', '2031-05-08', 'HELD', now() + interval '1 day')`, [unitId, line]);
+    await hold(f.quoteLineId);
+    expect(await sqlState(hold(second))).toBe("23P01");
+    await rolePool.query(`INSERT INTO organization (display_name) VALUES ('SYNTHETIC role org')`);
+    await rolePool.query(`UPDATE quote SET status = 'DRAFT' WHERE id = $1`, [f.quoteId]);
+
+    const b = await insertBookingFixture(database.pool);
+    expect(await sqlState(rolePool.query(`UPDATE quote SET total_pesewas = 1, subtotal_pesewas = 1 WHERE id = $1`, [b.quoteId]))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`UPDATE booking_line SET booked_quantity = 9 WHERE id = $1`, [b.bookingLineId]))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`DELETE FROM booking WHERE id = $1`, [b.bookingId]))).toBe(INTEGRITY);
+  });
+
+  it("is denied TRUNCATE on Release B tables and cannot drop or disable their triggers or the exclusion constraint", async () => {
+    for (const table of ["reservation", "quote", "booking_line", "invoice", "payment_record", "report"]) {
+      expect(await sqlState(rolePool.query(`TRUNCATE ${table} CASCADE`)), `TRUNCATE ${table}`).toBe(PERMISSION_DENIED);
+    }
+    const ddl = [
+      `ALTER TABLE reservation DROP CONSTRAINT reservation_active_exclusion`,
+      `ALTER TABLE reservation DISABLE TRIGGER reservation_unit_guard`,
+      `DROP TRIGGER quote_accepted_immutable ON quote`,
+      `DROP TRIGGER report_published_immutable ON report`,
+      `DROP FUNCTION keryx_reject_changes_except() CASCADE`,
+    ];
+    for (const statement of ddl) expect(await sqlState(rolePool.query(statement)), statement).toBe(PERMISSION_DENIED);
+    const enabled = (await database.pool.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname IN ('reservation_unit_guard','quote_accepted_immutable','report_published_immutable') AND tgenabled = 'O'`)).rows[0].n;
+    expect(enabled).toBe(3);
   });
 
   it("cannot reach the migration bookkeeping schema", async () => {

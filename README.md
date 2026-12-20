@@ -105,7 +105,7 @@ Staff can see status on each lead, in the leads list, on the overview (with a pe
 
 ## Release A status and verification
 
-Version 0.11.0. Repository-side preview readiness (Task 11) is done. **Deploying the preview is pending the founder**; nothing has been deployed and no real accounts or credentials were used. Task 11 stays unchecked in `.kiro/specs/keryx-lead-launch/tasks.md`, and Task 12 and Release B have not started.
+Release A was completed in 0.11.0. Repository-side preview readiness (Task 11) is done. **Deploying the preview is pending the founder**; nothing has been deployed and no real accounts or credentials were used. Task 11 stays unchecked in `.kiro/specs/keryx-lead-launch/tasks.md`, and Task 12 has not started. Release B foundation work is described in "Release B status" below.
 
 - Founder steps: `docs/preview-runbook.md` (Vercel, Neon roles, env table, seeding, admin bootstrap, smoke tests, noindex, rollback, backup rehearsal).
 - Evidence: `docs/release-a-verification.md`. Last run: lint and typecheck pass, 295 unit tests, 195 integration tests (8 consecutive clean runs), build succeeds, 129 Playwright tests passed with 34 skipped screenshot specs, no known production vulnerabilities, secret scan clean.
@@ -130,3 +130,11 @@ These come from the README, CHANGELOG, docs and code comments. None is approved 
 12. **Provider and plan choices.** Vercel commercial plan and spend limits, Neon region (Ghana data transfer review), Resend verified sending domain, Cloudflare Turnstile production keys, domain (`keryxads.com` is only a proposal) and canonical www or apex.
 13. **Business facts.** Verified contact email, WhatsApp number and privacy contact, business registration details and DPC registration. No placeholder contact is shown until confirmed.
 14. **Gates.** `ENABLE_PUBLIC_LEADS` and `ENABLE_PUBLIC_INVENTORY` stay false until the founder approves; a deliberate synthetic-only test of leads in preview is the only exception.
+
+## Release B status
+
+Version 0.12.0 adds only the Release B database foundation (tasks B0 and B1): additive migrations `0002` and `0003`, Drizzle schema files (`src/db/schema/{tenancy,inventory,commercial,delivery}.ts`), and database integration tests. **Nothing in Release B is user-facing or enabled.** There is no advertiser portal, quote, booking or reservation code, route or page, and `ENABLE_PILOT_PORTAL` is still `false`; `src/lib/env.ts` rejects `true`. Release A behavior is unchanged.
+
+- The database arbitrates availability: an exclusion constraint on `reservation` stops two active (HELD or COMMITTED) reservations from overlapping on one inventory unit, with `[start, end)` whole-day ranges. It needs the `btree_gist` extension, verified on the embedded PostgreSQL used by tests only. Verify it on Neon before deploying Release B.
+- Decisions and open owner items: `docs/adr/0004` to `0006` and `docs/release-b-readiness.md`. B0 (founder readiness) stays open; B1 is done at the schema level.
+- `pnpm db:rehearse` covers the upgrade from the v0.11.0 schema (migrations 0000 and 0001) to the Release B migrations with data preserved.
