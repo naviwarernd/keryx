@@ -17,3 +17,56 @@ h2,
 h3 {
   font-family: var(--keryx-heading-font);
 }
+
+@theme inline {
+  --color-midnight: var(--keryx-midnight);
+  --color-teal: var(--keryx-teal);
+  --color-turquoise: var(--keryx-turquoise);
+  --color-gold: var(--keryx-gold);
+  --color-cream: var(--keryx-cream);
+}
+
+:root {
+  --keryx-focus: var(--keryx-teal);
+}
+
+html {
+  overflow-x: clip;
+}
+
+body {
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+/* Visible keyboard focus everywhere; dark surfaces switch to turquoise. */
+:focus-visible {
+  outline: 3px solid var(--keryx-focus);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+.on-dark {
+  --keryx-focus: var(--keryx-turquoise);
+}
+
+/* Minimum 48px touch targets for interactive controls. */
+.touch-target {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+summary {
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

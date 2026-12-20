@@ -1,6 +1,11 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { SiteFooter } from "@/components/SiteFooter";
+import { SiteHeader } from "@/components/SiteHeader";
+import { SkipLink } from "@/components/SkipLink";
 import { getAppEnv } from "@/lib/env";
+import { getPublicEnv } from "@/lib/public-env";
+import { robotsFor } from "@/lib/seo";
 import "./globals.css";
 
 // Self-hosted (OFL-1.1) variable fonts from pinned @fontsource-variable packages, so builds need no network.
@@ -18,13 +23,13 @@ const inter = localFont({
   display: "swap",
 });
 
-const isProduction = getAppEnv() === "production";
-
 export const metadata: Metadata = {
-  title: "Keryx",
-  description: "Keryx wall and indoor screen advertising. Website coming soon.",
+  metadataBase: new URL(getPublicEnv().NEXT_PUBLIC_SITE_URL),
+  title: { default: "Keryx | Wall and Digital Screen Advertising in Greater Accra", template: "%s | Keryx" },
+  description:
+    "Keryx is building a local advertising network in Greater Accra, connecting businesses with proposed wall placements and indoor digital screens.",
   // Indexing is allowed only when APP_ENV is production.
-  robots: isProduction ? { index: true, follow: true } : { index: false, follow: false },
+  robots: robotsFor(getAppEnv()),
   icons: {
     icon: [
       { url: "/icons/favicon.svg", type: "image/svg+xml" },
@@ -39,7 +44,14 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${spaceGrotesk.variable} ${inter.variable}`}>
-      <body>{children}</body>
+      <body className="flex min-h-screen flex-col">
+        <SkipLink />
+        <SiteHeader />
+        <main id="main" tabIndex={-1} className="flex-1">
+          {children}
+        </main>
+        <SiteFooter />
+      </body>
     </html>
   );
 }

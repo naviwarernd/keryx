@@ -58,3 +58,6 @@ Schema lives in `src/db/schema/`, reviewed SQL migrations in `drizzle/` (committ
 - PostgreSQL refuses to run as root. When the runner is root (some containers), `tests/integration/run.ts` re-executes itself via `unshare -U --map-user=1000 --map-group=1001` with a temporary `HOME`. Set `KERYX_TEST_UID` and `KERYX_TEST_GID` if those ids do not exist. `unshare` must be available.
 
 Not built yet: auth, lead forms, admin, notifications, integration and Playwright tests. The only page is a pre-launch placeholder, and the site is `noindex` unless `APP_ENV=production`. Stack versions and directory boundaries are recorded in `docs/adr/0001-stack-versions-and-directory-boundaries.md`.
+
+### End-to-end tests (Playwright)
+`pnpm test:e2e` builds the app, starts it on port 3100 with `APP_ENV=preview` and all flags off, and runs `tests/e2e`. Install a browser first with `pnpm exec playwright install --with-deps chromium`. If browsers cannot be downloaded, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to a local Chromium or headless shell binary. Capture docs screenshots with `SCREENSHOTS=1 pnpm test:e2e tests/e2e/screenshots.spec.ts`.
