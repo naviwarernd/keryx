@@ -19,7 +19,7 @@ const emailReady = { RESEND_API_KEY: "key", EMAIL_FROM: "a@example.test", LEAD_N
 
 const leadsReady = {
   ENABLE_PUBLIC_LEADS: "true",
-  DATABASE_URL: "postgres://user:pass@db.example.test/app",
+  DATABASE_URL: "postgres://user:pass@db.example.test/app", // secret-scan: allow synthetic fixture
   TURNSTILE_SECRET_KEY: "live-secret",
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: "live-site",
   RATE_LIMIT_HMAC_SECRET: secret("r"),
@@ -140,7 +140,7 @@ describe("public leads flag", () => {
   });
 
   it("requires a rate limit secret distinct from the auth secret", () => {
-    expect(() => parseEnv({ ...leadsReady, RATE_LIMIT_HMAC_SECRET: leadsReady.BETTER_AUTH_SECRET })).toThrow(/must differ/);
+    expect(() => parseEnv({ ...leadsReady, RATE_LIMIT_HMAC_SECRET: leadsReady.BETTER_AUTH_SECRET })).toThrow(/must differ/); // secret-scan: allow synthetic fixture
   });
 
   it("requires provider settings in resend mode", () => {
@@ -149,7 +149,7 @@ describe("public leads flag", () => {
 
   it("does not leak secret values in error messages", () => {
     try {
-      parseEnv({ ...leadsReady, RATE_LIMIT_HMAC_SECRET: leadsReady.BETTER_AUTH_SECRET, EMAIL_FROM: "" });
+      parseEnv({ ...leadsReady, RATE_LIMIT_HMAC_SECRET: leadsReady.BETTER_AUTH_SECRET, EMAIL_FROM: "" }); // secret-scan: allow synthetic fixture
     } catch (error) {
       expect((error as Error).message).not.toContain(leadsReady.BETTER_AUTH_SECRET);
     }

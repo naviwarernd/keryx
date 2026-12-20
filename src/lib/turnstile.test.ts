@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TestAdapterInProductionError } from "./adapters";
 import { TurnstileUnavailableError, verifyTurnstile } from "./turnstile";
 
-const live = { APP_ENV: "production", EMAIL_MODE: "resend", TURNSTILE_SECRET_KEY: "live-secret-value" } as const;
+const live = { APP_ENV: "production", EMAIL_MODE: "resend", TURNSTILE_SECRET_KEY: "live-secret-value" } as const; // secret-scan: allow synthetic fixture
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 describe("verifyTurnstile", () => {

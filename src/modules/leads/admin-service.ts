@@ -92,6 +92,13 @@ export async function listLeads(
   return { items: page.map(stripCursor), nextCursor };
 }
 
+/** Number of leads matching the filters (same scope as the export), used to warn when an export is capped. */
+export async function countMatchingLeads(db: Database, ctx: Ctx, filters: LeadFilters): Promise<number> {
+  await assertActiveAdmin(db, ctx);
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(lead).where(and(...filterConditions(filters, ctx)));
+  return row?.n ?? 0;
+}
+
 export type OverviewCounts = {
   total: number;
   byState: Record<LeadState, number>;

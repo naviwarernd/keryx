@@ -6,8 +6,9 @@ import { inputClass, labelClass, linkClass, panelClass, primaryButtonClass, seco
 import { getDb } from "@/db/client";
 import { DRAFT_ROBOTS } from "@/lib/seo";
 import { notificationSummaryForLeads, type LeadNotificationSummary } from "@/modules/notifications/admin-service";
-import { listLeads } from "@/modules/leads/admin-service";
+import { countMatchingLeads, listLeads } from "@/modules/leads/admin-service";
 import { LEAD_STATES, LEAD_TYPES } from "@/modules/leads/constants";
+import { exportTruncationNotice } from "@/modules/leads/export-notice";
 import { decodeCursor, encodeCursor, parseLeadListQuery, type LeadFilters } from "@/modules/leads/query";
 
 export const metadata: Metadata = { title: "Leads", robots: DRAFT_ROBOTS };
@@ -107,12 +108,19 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   const currentCursor = cursor ? encodeCursor(cursor) : "";
   const previous = trail.length > 0 ? href(filters, { cursor: trail[trail.length - 1] || undefined, trail: trail.slice(0, -1) }) : null;
   const next = nextCursor ? href(filters, { cursor: nextCursor, trail: [...trail, currentCursor] }) : null;
+  const truncation = exportTruncationNotice(await countMatchingLeads(getDb(), staff, filters));
+  const exportHref = `/api/v1/admin/leads/export${href(filters, {}).replace("/admin/leads", "")}`;
   const filtered = Boolean(filters.type || filters.state || filters.unreadNew || filters.q);
 
   return (
     <div className="space-y-6">
       <h1 className="text-3xl font-bold sm:text-4xl">Leads</h1>
       {form}
+
+      <p>
+        <a href={exportHref} className={linkClass} data-testid="export-link">Download CSV of these leads</a>
+      </p>
+      {truncation ? <p role="note" className={panelClass} data-testid="export-truncated">{truncation}</p> : null}
 
       {items.length === 0 ? (
         <section aria-labelledby="empty-heading" className={panelClass}>

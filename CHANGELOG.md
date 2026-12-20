@@ -13,7 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Branded `not-found`, `error` and `global-error` pages that show no stack, message or digest.
 - Unit, integration and Playwright coverage for the builders, the sitemap eligibility and the preview-mode responses.
 
+- Security headers and CSP (`src/lib/security-headers.ts`): CSP with Turnstile allowances, nosniff, Referrer-Policy, Permissions-Policy, X-Frame-Options, COOP, HSTS in production only, and `private, no-store` on `/admin`, `/login`, `/api/v1/admin`, `/api/auth` and `/api/cron`.
+- Playwright CSP-violation, header and client-bundle leak tests, an admin log PII integration test, an export-truncation notice and CSV download link on the admin leads page, and `security:audit` and `security:secrets` scripts.
+
 ### Changed
+- Zod runs without code generation in the browser form bundle so the CSP needs no `'unsafe-eval'`.
 - Default title is now "Keryx | Wall & Digital Screen Advertising in Greater Accra". The site origin is validated as https in production wherever metadata is built.
 
 ## [0.9.0] - 2026-12-22
