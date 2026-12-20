@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
+import { HideOnPortal } from "@/components/HideOnPortal";
 import { SkipLink } from "@/components/SkipLink";
 import { getAppEnv } from "@/lib/env";
 import { JsonLd } from "@/components/JsonLd";
@@ -54,11 +55,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <JsonLd data={organizationJsonLd(origin, getPublicEnv().NEXT_PUBLIC_CONTACT_EMAIL)} />
         <JsonLd data={websiteJsonLd(origin)} />
         <SkipLink />
-        <SiteHeader />
+        <HideOnPortal><SiteHeader /></HideOnPortal>
         <main id="main" tabIndex={-1} className="flex-1">
           {children}
         </main>
-        <SiteFooter />
+        <HideOnPortal><SiteFooter /></HideOnPortal>
       </body>
     </html>
   );

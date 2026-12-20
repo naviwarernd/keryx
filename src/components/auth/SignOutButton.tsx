@@ -6,7 +6,7 @@ import { useState } from "react";
 
 const authClient = createAuthClient();
 
-export function SignOutButton() {
+export function SignOutButton({ redirectTo = "/login" }: { redirectTo?: string } = {}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
 
@@ -15,7 +15,7 @@ export function SignOutButton() {
     try {
       await authClient.signOut();
     } finally {
-      router.replace("/login");
+      router.replace(redirectTo);
       router.refresh();
     }
   }

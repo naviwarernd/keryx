@@ -138,3 +138,13 @@ Version 0.12.0 adds only the Release B database foundation (tasks B0 and B1): ad
 - The database arbitrates availability: an exclusion constraint on `reservation` stops two active (HELD or COMMITTED) reservations from overlapping on one inventory unit, with `[start, end)` whole-day ranges. It needs the `btree_gist` extension, verified on the embedded PostgreSQL used by tests only. Verify it on Neon before deploying Release B.
 - Decisions and open owner items: `docs/adr/0004` to `0006` and `docs/release-b-readiness.md`. B0 (founder readiness) stays open; B1 is done at the schema level.
 - `pnpm db:rehearse` covers the upgrade from the v0.11.0 schema (migrations 0000 and 0001) to the Release B migrations with data preserved.
+
+### B2 portal access (0.13.0)
+
+Invite-only advertiser access exists behind `ENABLE_PILOT_PORTAL`, which `src/lib/env.ts` accepts only when `APP_ENV` is development, test or preview (production still rejects `true`). With the flag off, every portal page and API answers 404 before reading anything.
+
+- Staff create organizations and invitations at `/admin/organizations`. **Token delivery is manual:** the invite form shows the one-time link once and staff send it themselves. Keryx sends no email for it.
+- The invitee opens the link (the token is in the URL fragment), signs in with the Google account whose verified email matches, and accepts. `/portal` then shows the organization, the role and an honest empty state. There are no campaigns, bookings or uploads yet.
+- Not verified: live Google sign-in for advertisers. Tests use seeded sessions (`APP_ENV=test`).
+- Not built: linking a lead to an organization (the `lead` table has no organization column) and suspending an organization.
+- Decisions: `docs/adr/0007`, `docs/release-b-readiness.md`. Screenshots: `docs/screenshots/portal-*` and `admin-organization*`.

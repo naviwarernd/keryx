@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { selectAntiSpamAdapter, selectEmailAdapter, TestAdapterInProductionError } from "./adapters";
-import { EnvError, getAppEnv, parseEnv } from "./env";
+import { EnvError, getAppEnv, isPilotPortalEnabled, parseEnv } from "./env";
 import { getPublicEnv } from "./public-env";
 
 const secret = (c: string) => c.repeat(40);
@@ -66,8 +66,21 @@ describe("env defaults fail closed", () => {
     }).toThrow(EnvError);
   });
 
-  it("rejects the pilot portal flag in Release A", () => {
-    expect(() => parseEnv({ ENABLE_PILOT_PORTAL: "true" })).toThrow(/ENABLE_PILOT_PORTAL/);
+  it("allows the pilot portal flag outside production only", () => {
+    for (const APP_ENV of ["development", "test", "preview"]) {
+      expect(parseEnv({ APP_ENV, ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
+    }
+    expect(parseEnv({ ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
+    expect(() => parseEnv({ ...productionBase, ...emailReady, ENABLE_PILOT_PORTAL: "true" })).toThrow(/ENABLE_PILOT_PORTAL.*B12/);
+  });
+
+  it("isPilotPortalEnabled fails closed", () => {
+    expect(isPilotPortalEnabled({})).toBe(false);
+    expect(isPilotPortalEnabled({ ENABLE_PILOT_PORTAL: "TRUE" })).toBe(false);
+    expect(isPilotPortalEnabled({ ENABLE_PILOT_PORTAL: "true", APP_ENV: "production" })).toBe(false);
+    expect(isPilotPortalEnabled({ ENABLE_PILOT_PORTAL: "true", APP_ENV: "staging" })).toBe(false);
+    for (const APP_ENV of ["development", "test", "preview"]) expect(isPilotPortalEnabled({ ENABLE_PILOT_PORTAL: "true", APP_ENV })).toBe(true);
+    expect(isPilotPortalEnabled({ ENABLE_PILOT_PORTAL: "true" })).toBe(true);
   });
 });
 
@@ -125,8 +138,8 @@ describe("preview environment", () => {
     expect(parseEnv({ ...previewBase, ...leadsReady, EMAIL_MODE: "log" }).ENABLE_PUBLIC_LEADS).toBe(true);
   });
 
-  it("keeps the pilot portal off", () => {
-    expect(() => parseEnv({ ...previewBase, ENABLE_PILOT_PORTAL: "true" })).toThrow(/ENABLE_PILOT_PORTAL/);
+  it("defaults the pilot portal off and allows it when explicitly enabled", () => {
+    expect(parseEnv({ ...previewBase, ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
     expect(parseEnv(previewBase).ENABLE_PILOT_PORTAL).toBe(false);
   });
 

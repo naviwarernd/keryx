@@ -6,7 +6,7 @@ import { useState } from "react";
 const authClient = createAuthClient();
 
 /** Starts the Google sign-in. Staff access is decided on the server after sign-in, never here. */
-export function SignInButton() {
+export function SignInButton({ callbackURL = "/admin", errorCallbackURL = "/login?error=1" }: { callbackURL?: string; errorCallbackURL?: string } = {}) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -14,7 +14,7 @@ export function SignInButton() {
     setPending(true);
     setFailed(false);
     try {
-      const result = await authClient.signIn.social({ provider: "google", callbackURL: "/admin", errorCallbackURL: "/login?error=1" });
+      const result = await authClient.signIn.social({ provider: "google", callbackURL, errorCallbackURL });
       if (result.error) throw new Error("sign-in failed");
     } catch {
       setFailed(true);

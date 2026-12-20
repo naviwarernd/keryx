@@ -4,7 +4,26 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.13.0] - 2026-12-22
+
+Release B, task B2 (invite-only portal access). Everything is behind `ENABLE_PILOT_PORTAL` (allowed in development, test and preview, rejected in production). Live Google sign-in has not been verified; end-to-end tests seed sessions with the `APP_ENV=test` helper.
+
+### Added (pages and tests)
+- Staff pages `/admin/organizations` (list, create) and `/admin/organizations/[id]` (members, invitations, invite form, revoke actions). The invite form shows the one-time acceptance link once, for manual delivery. The nav entry appears only when the flag is on.
+- Portal pages `/portal` (organization name, role, honest empty state) and `/portal/accept` (reads `#token=` from the URL fragment, removes it from the address bar, POSTs it in the body when the invitee confirms). The portal hides the public header and footer, is noindex and no-store.
+- Playwright specs: invitation lifecycle, mismatched and unverified users, revoked invitation and member, staff is not a member and a member is not staff, flag-off 404s, axe, keyboard path, no overflow at 320, 360, 768 and 1440. Screenshots in `docs/screenshots/` (`admin-organization*`, `portal-*`), synthetic data only.
+
+### Backend (from the earlier B2 commit)
+
+### Added
+- `src/modules/organizations`: organizations, single-use invitations (32-byte token, SHA-256 digest only, 72 hour expiry, shown once, no email), acceptance with verified email match, membership revocation with conditional session deletion, all audited without PII or tokens.
+- Member policy and loader in `src/modules/identity/membership-*.ts` (separate from staff access), with a pure capability helper (VIEWER read only, ADMIN may upload and renew) and organization-scoped query helpers.
+- Routes: `/api/v1/admin/organizations` (list, create), `/[id]` (show), `/[id]/invite`, `/[id]/invitations/[invId]/revoke`, `/[id]/members/[userId]/revoke`, and `POST /api/v1/portal/invitations/accept` (token in the body).
+- `/portal` is disallowed in `robots.txt`, noindex, `private, no-store`; `/portal/accept` sends `Referrer-Policy: no-referrer`.
+- `docs/adr/0007`, unit tests and real-PostgreSQL integration tests (`tests/integration/portal-*.test.ts`).
+
+### Changed
+- `ENABLE_PILOT_PORTAL=true` is accepted when `APP_ENV` is development, test or preview; production still rejects it. `isPilotPortalEnabled()` fails closed.
 
 ## [0.12.0] - 2026-12-21
 

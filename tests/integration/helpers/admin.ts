@@ -68,3 +68,20 @@ export async function call(
   requestHeaders.current = headers;
   return handler(new Request(`${ORIGIN}${url}`, { method, headers, body: raw }), { params: Promise.resolve({ id }) });
 }
+
+/** Like `call`, for routes with several dynamic segments (for example [id] and [invId]). */
+export async function callRoute(
+  handler: (request: Request, ctx: { params: Promise<never> }) => Promise<Response>,
+  method: string,
+  url: string,
+  options: CallOptions = {},
+  params: Record<string, string> = {},
+): Promise<Response> {
+  const headers = new Headers();
+  if (options.cookie) headers.set("cookie", options.cookie);
+  if (options.origin !== null && method !== "GET") headers.set("origin", options.origin ?? ORIGIN);
+  const raw = options.rawBody ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined);
+  if (raw !== undefined) headers.set("content-type", "application/json");
+  requestHeaders.current = headers;
+  return handler(new Request(`${ORIGIN}${url}`, { method, headers, body: raw }), { params: Promise.resolve(params) as Promise<never> });
+}

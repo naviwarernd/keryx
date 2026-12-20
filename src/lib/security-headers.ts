@@ -52,6 +52,9 @@ export const NO_STORE_SOURCES = [
   "/admin/:path*",
   "/login",
   "/api/v1/admin/:path*",
+  "/api/v1/portal/:path*",
+  "/portal",
+  "/portal/:path*",
   "/api/auth/:path*",
   "/api/cron/:path*",
 ] as const;
@@ -79,5 +82,9 @@ export function buildHeaderRules(options: SecurityHeaderOptions): HeaderRule[] {
   return [
     { source: "/:path*", headers: global },
     ...NO_STORE_SOURCES.map((source) => ({ source, headers: noStore })),
+    // Portal pages are never indexed, in any environment (production included).
+    { source: "/portal/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] },
+    // The invitation token arrives in the URL fragment, which is not sent in Referer; no-referrer is defense in depth.
+    { source: "/portal/accept", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] },
   ];
 }
