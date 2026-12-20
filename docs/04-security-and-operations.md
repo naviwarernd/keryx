@@ -94,6 +94,10 @@ Zod 4 probes `new Function("")` to enable fast parsers. The probe is caught but 
 - `tests/e2e/catalog/security.spec.ts`: `/locations`, a placement page, `/api/v1/placements` and `/sitemap.xml` never contain a site's internal name, private address or private contact.
 - `tests/integration/log-pii.test.ts`: admin list, detail, note, update and export flows (and their failure paths) write no names, emails, phones, briefs or notes to the console. Lead submission logging is covered in `tests/integration/leads.test.ts`.
 
+### Honeypot field
+
+The lead form contains one hidden text input named `fld_q7` (id `f-trap`) inside an `aria-hidden` wrapper, positioned off screen, with `tabindex="-1"` and `autocomplete="off"`. The name carries no meaning, so browsers and password managers do not autofill it. The API property stays `honeypot`; a non-empty value is rejected with the generic response and nothing is stored. `tests/e2e/leads/a11y.spec.ts` asserts the attributes and `tests/e2e/leads/forms.spec.ts` the rejection.
+
 ### Better Auth rate limiting
 
 Better Auth 1.7.31 rate limits `/api/auth/*` by IP, on by default only in production, with in-memory storage unless `rateLimit.storage` is `database` (needs a `rateLimit` table) or `secondary-storage` (needs a store with `increment`, such as Redis). Release A has neither: the table list is fixed by the migration contract and there is no cache service. So the default in-memory limiter applies per server instance and is not shared across serverless instances. The only unauthenticated auth endpoints start a Google sign-in redirect (no passwords, no email sending), so abuse cost is low. Mitigation: add a Vercel Firewall rate-limit rule on `/api/auth/*` (founder checklist). Revisit with a database-backed limiter when a later task changes the schema. Admin mutation endpoints are staff-only and protected by session, origin check and optimistic versions; per-staff 429 limiting is deferred to Task 11.
@@ -108,3 +112,14 @@ Better Auth 1.7.31 rate limits `/api/auth/*` by IP, on by default only in produc
 - `pnpm security:secrets` runs `scripts/scan-secrets.ts`, a dependency-free scan for private keys, common provider tokens, database URLs with passwords and literal values assigned to this project's secret variables. It skips `node_modules`, `.next*`, `.pnpm-store` and lock files; a line can opt out with `secret-scan: allow` plus a reason (used for four synthetic test fixtures). It does not replace GitHub secret scanning.
 - Result on this branch: audit of production dependencies reports no known vulnerabilities. A full `pnpm audit` (including dev dependencies) reports one moderate advisory, GHSA-67mh-4wv8-2f99 in `esbuild <=0.24.2`, reached only through `drizzle-kit > @esbuild-kit/esm-loader`. It is a development server issue in a CLI tool that never runs in production. Clearing it needs a drizzle-kit release that drops `@esbuild-kit`.
 
+### Task 10 verification results (this branch)
+
+| Command | Result |
+|---|---|
+| `pnpm lint`, `pnpm typecheck` | pass |
+| `pnpm test` | 27 files, 261 tests pass |
+| `pnpm test:integration` | 13 files, 178 tests pass |
+| `pnpm build` | succeeds |
+| `pnpm test:e2e` | 122 passed, 34 skipped (screenshot specs, run only with `SCREENSHOTS=1`) |
+| `pnpm security:audit` | no known vulnerabilities (production) |
+| `pnpm security:secrets` | 256 files, 12 patterns, no matches |

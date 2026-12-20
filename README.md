@@ -74,7 +74,7 @@ Set `BETTER_AUTH_SECRET` (32+ characters), `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`
 
 Signed-in staff get a side navigation with Overview (`/admin`: real counters by stage, received windows, follow-ups) and Leads (`/admin/leads`: filters for type, state, unread and search; cursor pagination; `/admin/leads/[id]` for details, state changes with a required reason for Invalid, Duplicate and Lost, owner, follow-up date, append-only notes, audit timeline and notification status). Stale edits are refused with a conflict message. JSON endpoints under `/api/v1/admin`: `GET leads`, `GET/PATCH leads/:id`, `POST leads/:id/notes`, `GET leads/export` (CSV, ADMIN only, at most 1000 rows, formula-injection safe, audited), `GET outbox`, `POST outbox/:id/retry`. Retrying a notification only re-queues it; there is no sender until Task 9.
 
-**Follow-up for Task 10/11:** Better Auth's built-in rate limiting keeps its counters in process memory by default, which does not hold across serverless instances (Vercel). Review it (secondary storage or a database-backed limiter, plus the trusted client IP header) before launch, together with the public lead rate limit.
+**Follow-up for Task 11 (see `docs/04-security-and-operations.md`):** Better Auth's built-in rate limiting keeps its counters in process memory by default, which does not hold across serverless instances (Vercel). Review it (secondary storage or a database-backed limiter, plus the trusted client IP header) before launch, together with the public lead rate limit.
 
 ### Catalog manager
 
@@ -98,3 +98,7 @@ Each new lead queues two transactional emails in the `outbox` table: an owner no
 | `CRON_SECRET` | Optional, at least 32 random characters. Enables `GET /api/cron/outbox` (bearer auth, 25 rows per call). Unset means the endpoint answers 404. |
 
 Staff can see status on each lead, in the leads list, on the overview (with a pending over 30 minutes alert) and on `/admin/outbox`, and can retry failed or stuck items. Honest status: the Resend adapter was only tested against a mocked HTTP layer. No real email was sent from the development sandbox, so confirm delivery with one real test lead (`docs/06-founder-launch-checklist.md`). Details: `docs/adr/0003-email-delivery.md`.
+
+## Quality checks
+
+`pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:integration`, `pnpm build`, `pnpm test:e2e` (set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an installed Chromium; `SCREENSHOTS=1` also captures `docs/screenshots`), `pnpm security:audit` and `pnpm security:secrets`. Accessibility, performance and security results for 0.10.0 are in `docs/04-security-and-operations.md` and `docs/05-deployment-and-qa.md`.
