@@ -8,15 +8,17 @@ const ITEMS = [
   { href: "/admin/leads", label: "Leads" },
   { href: "/admin/outbox", label: "Outbox" },
   { href: "/admin/locations", label: "Locations" },
+  { href: "/admin/organizations", label: "Organizations", portalOnly: true },
   { href: "/admin/settings", label: "Settings" },
-] as const;
+] as const satisfies ReadonlyArray<{ href: string; label: string; portalOnly?: boolean }>;
 
-export function AdminNav() {
+/** The Organizations entry is passed in as shown only when the pilot portal flag is on. */
+export function AdminNav({ showOrganizations = false }: { showOrganizations?: boolean }) {
   const pathname = usePathname();
   return (
     <nav aria-label="Admin">
       <ul className="flex flex-wrap gap-2 lg:flex-col">
-        {ITEMS.map((item) => {
+        {ITEMS.filter((item) => !("portalOnly" in item) || showOrganizations).map((item) => {
           const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
           return (
             <li key={item.href}>

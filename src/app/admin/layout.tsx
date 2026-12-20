@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { AdminNav } from "@/components/admin/AdminNav";
 import { Container, PageHeader, Section } from "@/components/ui";
 import { SignOutButton } from "@/components/auth/SignOutButton";
+import { isPilotPortalEnabled } from "@/lib/env";
 import { DRAFT_ROBOTS } from "@/lib/seo";
 import { getCurrentStaff } from "@/modules/identity/access";
 
@@ -45,7 +46,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <Container className="py-8 sm:py-10">
       <div className="flex flex-col gap-6 lg:flex-row lg:gap-10">
         <aside className="shrink-0 space-y-4 lg:w-56">
-          <AdminNav />
+          <AdminNav showOrganizations={isPilotPortalEnabled()} />
           <div className="space-y-2 text-sm">
             <p className="break-words">
               Signed in as <strong>{decision.name}</strong>

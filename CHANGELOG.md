@@ -4,9 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.13.0] - 2026-12-22
 
-Release B, task B2 (portal access, backend). The portal is behind `ENABLE_PILOT_PORTAL` (allowed in development, test and preview, rejected in production). No pages yet.
+Release B, task B2 (invite-only portal access). Everything is behind `ENABLE_PILOT_PORTAL` (allowed in development, test and preview, rejected in production). Live Google sign-in has not been verified; end-to-end tests seed sessions with the `APP_ENV=test` helper.
+
+### Added (pages and tests)
+- Staff pages `/admin/organizations` (list, create) and `/admin/organizations/[id]` (members, invitations, invite form, revoke actions). The invite form shows the one-time acceptance link once, for manual delivery. The nav entry appears only when the flag is on.
+- Portal pages `/portal` (organization name, role, honest empty state) and `/portal/accept` (reads `#token=` from the URL fragment, removes it from the address bar, POSTs it in the body when the invitee confirms). The portal hides the public header and footer, is noindex and no-store.
+- Playwright specs: invitation lifecycle, mismatched and unverified users, revoked invitation and member, staff is not a member and a member is not staff, flag-off 404s, axe, keyboard path, no overflow at 320, 360, 768 and 1440. Screenshots in `docs/screenshots/` (`admin-organization*`, `portal-*`), synthetic data only.
+
+### Backend (from the earlier B2 commit)
 
 ### Added
 - `src/modules/organizations`: organizations, single-use invitations (32-byte token, SHA-256 digest only, 72 hour expiry, shown once, no email), acceptance with verified email match, membership revocation with conditional session deletion, all audited without PII or tokens.

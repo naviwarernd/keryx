@@ -109,6 +109,8 @@ async function main(): Promise<void> {
     DATABASE_URL: databaseUrl,
     ENABLE_PUBLIC_LEADS: "true",
     ENABLE_PUBLIC_INVENTORY: INVENTORY,
+    // Allowed because APP_ENV=test. Exercises the Release B2 portal (organizations, invitations, /portal).
+    ENABLE_PILOT_PORTAL: "true",
     EMAIL_MODE: "log",
     // Cloudflare documented dummy keys: always-pass secret, test site key. Offline adapter only.
     TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",

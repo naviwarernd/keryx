@@ -1,7 +1,8 @@
 /**
  * Test-only: seeds a synthetic user (and optionally a staff row) plus a signed session cookie into the
  * disposable e2e database written by scripts/e2e-leads-server.ts. No Google, no network.
- * Run with: tsx --conditions react-server scripts/e2e-seed-session.ts <staff|non-staff|unverified|inactive>
+ * Run with: tsx --conditions react-server scripts/e2e-seed-session.ts <staff|non-staff|unverified|inactive> [email]
+ * The optional email (synthetic, example.test) lets a spec seed the exact verified address an invitation was issued for.
  * Prints one JSON line: { name, value, email }. Refuses unless the test helpers allow it (APP_ENV=test).
  */
 import { randomBytes } from "node:crypto";
@@ -21,7 +22,7 @@ async function main(): Promise<void> {
   try {
     const db = drizzle(pool, { schema });
     const env = { ...process.env, APP_ENV: "test" };
-    const email = `e2e-${kind}-${randomBytes(4).toString("hex")}@example.test`;
+    const email = process.argv[3] ?? `e2e-${kind}-${randomBytes(4).toString("hex")}@example.test`;
     const { id } = await createTestUser(db, { email, name: `Synthetic ${kind}`, emailVerified: kind !== "unverified" }, env);
     if (kind === "staff" || kind === "unverified" || kind === "inactive") {
       await db.insert(schema.staff).values({ userId: id, role: "ADMIN", active: kind !== "inactive" });

@@ -36,7 +36,7 @@ Date of review: recorded with the Release B foundation work. Source checklist: `
 | # | Conflict | Recommendation |
 |---|---|---|
 | 1 | Spec B0 says do not proceed without proven physical readiness; the owner asked to build B. | Build only behind the flag with synthetic data; keep readiness items open (ADR 0004). |
-| 2 | `src/lib/env.ts` rejects `ENABLE_PILOT_PORTAL=true`, but B2 needs a flag-gated portal. | No change now. Later allow true outside production only, keep production rejected until B12 and owner approval (ADR 0004). |
+| 2 | `src/lib/env.ts` rejects `ENABLE_PILOT_PORTAL=true`, but B2 needs a flag-gated portal. | Done in B2: true is allowed outside production only; production stays rejected until B12 and owner approval (ADR 0004, 0007). |
 | 3 | docs/03 says test btree_gist "on actual provider before B"; only embedded was testable. | Embedded verified. Run the migration on a Neon preview project before any B deploy; do not weaken the constraint (ADR 0005). |
 | 4 | docs/04 requires scanning and quarantine ready before uploads; no scanner is chosen and no new dependency is allowed. | Owner decision. Uploads stay disabled in B6 until a scanner process exists; code treats unverified assets as non-downloadable. |
 | 5 | docs/03 says a conditional quote never holds or books, and "quote accepted with no inventory is not confirmed". | Enforce in B4 with tests; B1 uses CHECK constraints where possible (`conditional` quotes have no hold owner). |
@@ -48,4 +48,4 @@ Date of review: recorded with the Release B foundation work. Source checklist: `
 | 11 | Better Auth rate limiting is in memory, per instance (docs/04). Invitation acceptance adds an authenticated endpoint. | Add rate limiting on invitation consumption in B2 (the existing per-staff admin limiter is staff only). |
 
 ## Owner decisions still needed
-Placement and permits, rights agreement, inspections, insurance, quote terms and tax, payment workflow, CMS and hardware, advertiser sign-in method, upload scanning and retention, host share, whether to add `lead.organization_id`, Neon btree_gist confirmation, and approval to lift the production guard.
+Invitation token delivery (B2 is manual: staff copy the one-time link and send it themselves; no email carries tokens, and the owner must decide whether to add a delivery channel), unverified live Google sign-in for advertisers (only seeded test sessions have been exercised), lead-to-organization link and organization suspend (not built in B2), placement and permits, rights agreement, inspections, insurance, quote terms and tax, payment workflow, CMS and hardware, advertiser sign-in method, upload scanning and retention, host share, whether to add `lead.organization_id`, Neon btree_gist confirmation, and approval to lift the production guard.
