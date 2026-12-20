@@ -1,7 +1,7 @@
 # Implementation tasks — Release A (run in order)
 Do not run B tasks until authorized. Each task must have focused tests, commit-ready code, no placeholder action and acceptance traceability. Use stable packages and report installed versions.
 
-- [ ] 1. Bootstrap private repo and Next.js: pnpm, TypeScript strict, lint, test, no secrets, provided .kiro/docs/assets preserved. Implement server-only env schema, flags fail closed, demo email/anti-spam test adapters only outside prod. Create ADR for versions and directory boundaries. Verify clean build. (A1,A5)
+- [x] 1. Bootstrap private repo and Next.js: pnpm, TypeScript strict, lint, test, no secrets, provided .kiro/docs/assets preserved. Implement server-only env schema, flags fail closed, demo email/anti-spam test adapters only outside prod. Create ADR for versions and directory boundaries. Verify clean build. (A1,A5)
 - [ ] 2. Database foundation: Drizzle config, migrations for identity, lead/consent, site/placement/readiness, notes, outbox/audit/idempotency/rate limits; synthetic seed restricted to development. Run real PostgreSQL integration tests and migration from empty DB. (A2–A5)
 - [ ] 3. Public foundation: brand header/footer, responsive nav, hero, two formats, partner page, about, contact, privacy/terms drafts gated, empty locations state; add resource route only with content and metadata, no fake claims. Original asset usage, accessibility, screenshots at 360/768/1440. (A1)
 - [ ] 4. Lead intake service: schema/types, validated form payloads, privacy version ack, Turnstile verification, origin/content-size checks, DB HMAC-rate limit, idempotency unique key, reference and transactional outbox. Unit + concurrent replay/invalid/spam/DB outage tests. (A3,A5)
