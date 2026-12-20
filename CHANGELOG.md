@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-23
+
+Release B, task B3 (readiness and capacity editor). Behind `ENABLE_PILOT_PORTAL` (development, test and preview only). Reservations, quotes and bookings are not built yet.
+
+### Added
+- Staff pages `/admin/inventory` (placements with units or eligible for them, unit counts, honest empty state, expiring-approval notice) and `/admin/inventory/[placementId]` (capacity editor with explicit counts and dates and no defaults, per-unit state, blocked state listing missing readiness items with links to the site). The "Inventory" nav entry appears only when the flag is on. The 8 paid, 2 host and 100 second loop example is labelled illustrative help text.
+- Server actions for set capacity and per-unit update, and API routes `GET /api/v1/admin/inventory`, `POST /api/v1/admin/placements/[id]/units`, `PATCH /api/v1/admin/units/[id]`. All return 404 with the flag off before any data is read, are `private, no-store`, require an active verified staff member, check origin on mutations and use the admin rate limit.
+- Integration tests: flag-off 404s with no side effects for the new and the organizations pages, actions and routes; route authorization for anonymous, non-staff, member-not-staff, inactive and revoked staff.
+- Playwright specs for empty, blocked, wall and screen creation, expiring notice, refused shrink against a seeded reservation, API round trip, axe, keyboard path and no overflow at 320, 360, 768 and 1440, plus flag-off checks. Screenshots in `docs/screenshots/inventory-*` (synthetic data).
+
 ## [0.13.0] - 2026-12-22
 
 Release B, task B2 (invite-only portal access). Everything is behind `ENABLE_PILOT_PORTAL` (allowed in development, test and preview, rejected in production). Live Google sign-in has not been verified; end-to-end tests seed sessions with the `APP_ENV=test` helper.

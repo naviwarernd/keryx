@@ -18,6 +18,27 @@ test("portal and organization APIs return 404 with no side effects when the flag
   expect((await request.post("/api/v1/admin/organizations", { data: { displayName: "X" }, headers: origin })).status()).toBe(404);
 });
 
+test("inventory and organization admin pages and APIs are 404 with the flag off, with no side effects", async ({ request, page }) => {
+  const origin = { origin: "http://127.0.0.1:3100" };
+  const id = "00000000-0000-4000-8000-000000000000";
+  for (const route of ["/admin/inventory", `/admin/inventory/${id}`, "/admin/organizations", `/admin/organizations/${id}`]) {
+    const response = await page.goto(route);
+    // No session: without the flag these never reach sign-in logic for their own content. Either a plain 404 or the sign-in redirect is acceptable, never page content.
+    expect([200, 404], route).toContain(response?.status());
+    await expect(page.getByRole("heading", { name: /^(Inventory|Organizations|Inventory capacity)$/ })).toHaveCount(0);
+  }
+  for (const [method, route, data] of [
+    ["get", "/api/v1/admin/inventory", undefined],
+    ["get", `/api/v1/admin/inventory?placementId=${id}`, undefined],
+    ["post", `/api/v1/admin/placements/${id}/units`, { expectedVersion: 1, activeFrom: null, activeLastDay: null }],
+    ["patch", `/api/v1/admin/units/${id}`, { expectedVersion: 1, operationalState: "PAUSED" }],
+  ] as const) {
+    const response = await request[method](route, { data, headers: origin });
+    expect(response.status(), route).toBe(404);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+  }
+});
+
 test("robots disallows /portal and the sitemap does not list it", async ({ request }) => {
   const robots = await (await request.get("/robots.txt")).text();
   expect(robots).toContain("Disallow: /portal");

@@ -75,6 +75,20 @@ export async function addWall(page: Page, slug: string, title: string, opts: { p
   await expect(page.getByText("Placement created as a draft.")).toBeVisible();
 }
 
+export async function addScreen(page: Page, slug: string, title: string): Promise<void> {
+  await page.locator("#new-SCREEN-slug").fill(slug);
+  await page.locator("#new-SCREEN-title").fill(title);
+  await page.locator("#new-SCREEN-photo").fill("placements/e2e-fixture.png");
+  await page.locator("#new-SCREEN-sum").fill("A synthetic screen used only in automated tests.");
+  await page.locator("#new-SCREEN-rw").fill("1920");
+  await page.locator("#new-SCREEN-rh").fill("1080");
+  await page.locator("#new-SCREEN-or").selectOption("LANDSCAPE");
+  await page.locator("#new-SCREEN-cap").fill("2");
+  await page.locator("#new-SCREEN-hrs").fill("Synthetic hours for tests");
+  await page.getByRole("button", { name: "Add screen" }).click();
+  await expect(page.getByText("Placement created as a draft.")).toBeVisible();
+}
+
 export async function publish(page: Page, title: string): Promise<void> {
   const form = page.getByRole("form", { name: `Publish ${title}` });
   await form.getByLabel("Sign-off reason (required)").fill("Synthetic test sign-off");
@@ -83,13 +97,18 @@ export async function publish(page: Page, title: string): Promise<void> {
 }
 
 /** Creates a site with all six readiness checks verified, one wall placement, and publishes it. */
-export async function createPublished(page: Page, opts: { area?: string; price?: string; approvePrice?: boolean; label?: string } = {}): Promise<Fixture> {
+export async function createPublished(
+  page: Page,
+  opts: { area?: string; price?: string; approvePrice?: boolean; label?: string; format?: "WALL" | "SCREEN"; validUntil?: string } = {},
+): Promise<Fixture> {
   const siteSlug = uniq("e2e-site");
-  const slug = uniq("e2e-wall");
-  const title = `Synthetic wall ${opts.label ?? slug}`;
+  const screen = opts.format === "SCREEN";
+  const slug = uniq(screen ? "e2e-screen" : "e2e-wall");
+  const title = `Synthetic ${screen ? "screen" : "wall"} ${opts.label ?? slug}`;
   const siteId = await createSite(page, siteSlug, opts.area);
-  for (const type of REQUIREMENTS) await verifyReadiness(page, type);
-  await addWall(page, slug, title, opts);
+  for (const type of REQUIREMENTS) await verifyReadiness(page, type, opts.validUntil);
+  if (screen) await addScreen(page, slug, title);
+  else await addWall(page, slug, title, opts);
   await publish(page, title);
   return { slug, siteSlug, title, siteId, url: `/locations/${slug}` };
 }
@@ -109,4 +128,43 @@ export async function expectNoOverflow(page: Page, path: string): Promise<void> 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `${path} at ${width}px`).toBeLessThanOrEqual(0);
   }
+}
+
+/** The id of a placement, found by its public slug (the e2e database is disposable and synthetic). */
+export async function placementId(file: string, slug: string): Promise<string> {
+  const result = await pool(file).query<{ id: string }>("select id from placement where public_slug = $1", [slug]);
+  const id = result.rows[0]?.id;
+  if (!id) throw new Error(`no placement with slug ${slug}`);
+  return id;
+}
+
+/** A yyyy-mm-dd date `days` from today (UTC, which is Accra local time). */
+export const inDays = (days: number): string => new Date(Date.now() + days * 24 * 3600 * 1000).toISOString().slice(0, 10);
+
+/** Seeds an active HELD reservation on a unit with raw SQL, the way the later quote service will. Synthetic rows only. */
+export async function seedHold(file: string, unitId: string, start: string, end: string): Promise<void> {
+  const db = pool(file);
+  const staff = (await db.query<{ user_id: string }>("select user_id from staff limit 1")).rows[0]?.user_id;
+  const org = (await db.query<{ id: string }>("insert into organization (display_name) values ($1) returning id", [`Synthetic Org ${uniq("o")}`])).rows[0]?.id;
+  const quote = (await db.query<{ id: string }>(
+    "insert into quote (organization_id, reference, created_by, subtotal_pesewas, tax_pesewas, total_pesewas) values ($1, $2, $3, 1000, 0, 1000) returning id",
+    [org, uniq("Q"), staff],
+  )).rows[0]?.id;
+  const placement = (await db.query<{ placement_id: string }>("select placement_id from inventory_unit where id = $1", [unitId])).rows[0]?.placement_id;
+  const line = (await db.query<{ id: string }>(
+    `insert into quote_line (quote_id, placement_id, format, start_date, end_date, quantity, unit_rate_pesewas, media_pesewas, production_pesewas, discount_pesewas, tax_pesewas, amount_pesewas, scope_snapshot)
+     values ($1, $2, 'WALL', $3, $4, 1, 1000, 1000, 0, 0, 0, 1000, '{"note":"SYNTHETIC"}') returning id`,
+    [quote, placement, start, end],
+  )).rows[0]?.id;
+  await db.query(
+    "insert into reservation (inventory_unit_id, quote_line_id, start_date, end_date, state, hold_expires_at) values ($1, $2, $3, $4, 'HELD', '2099-01-01T00:00:00Z')",
+    [unitId, line, start, end],
+  );
+}
+
+export async function unitId(file: string, placement: string, unitKey: string): Promise<string> {
+  const result = await pool(file).query<{ id: string }>("select id from inventory_unit where placement_id = $1 and unit_key = $2", [placement, unitKey]);
+  const id = result.rows[0]?.id;
+  if (!id) throw new Error(`no unit ${unitKey}`);
+  return id;
 }

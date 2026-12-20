@@ -148,3 +148,12 @@ Invite-only advertiser access exists behind `ENABLE_PILOT_PORTAL`, which `src/li
 - Not verified: live Google sign-in for advertisers. Tests use seeded sessions (`APP_ENV=test`).
 - Not built: linking a lead to an organization (the `lead` table has no organization column) and suspending an organization.
 - Decisions: `docs/adr/0007`, `docs/release-b-readiness.md`. Screenshots: `docs/screenshots/portal-*` and `admin-organization*`.
+
+### B3 capacity editor (0.14.0)
+
+Staff convert an eligible placement into its unit set at `/admin/inventory` (list) and `/admin/inventory/[placementId]` (editor), behind the same `ENABLE_PILOT_PORTAL` flag. With the flag off, the pages, actions and API answer 404 before reading anything, and the nav hides "Inventory".
+
+- A wall gets one unit (`WALL-1`). A screen gets the approved number of paid units and host reserved units (never sellable). Counts and first and last active days are typed in by staff, with an explicit "open ended" choice for dates. Nothing is defaulted. The "8 paid and 2 host, 100 second loop" figure appears only as labelled illustrative help text.
+- New units need the commitment gate (published, READY, every approval verified and in date). A placement that fails it shows the missing items with a link to its site. Reductions are allowed but refused while an active reservation would be affected (service check plus a database trigger from migration `0004`). Approvals expiring within 30 days are called out.
+- API: `GET /api/v1/admin/inventory[?placementId=]`, `POST /api/v1/admin/placements/[id]/units` (set capacity, `expectedVersion` is the placement version), `PATCH /api/v1/admin/units/[id]` (unit version). Public catalog DTOs and seeds are unchanged; units are never public.
+- Reservations, quotes and bookings are still not built (B4). Screenshots: `docs/screenshots/inventory-*`.

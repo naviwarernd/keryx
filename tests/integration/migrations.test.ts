@@ -74,7 +74,7 @@ describe("migrations from an empty database", () => {
     const before = await count();
     await runMigrations(database.url);
     expect(await count()).toBe(before);
-    expect(before).toBe(4);
+    expect(before).toBe(5);
   });
 
   it("installs the append-only and immutability triggers", async () => {
