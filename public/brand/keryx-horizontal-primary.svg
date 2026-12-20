@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="519.6" height="127.6" viewBox="0 0 519.6 127.6" role="img" aria-label="Keryx horizontal primary logo"><title>Keryx horizontal primary logo</title><g transform="translate(5.8 5.8)"><g transform="scale(.48)"><g id="symbol">
+<path fill="#087D79" fill-rule="evenodd" d="M36 118 C66 100 99 73 134 72 C169 72 202 101 232 118 L232 141 C202 157 169 180 134 180 C99 180 66 157 36 141 Z M134 76 L189 127 L134 177 L79 127 Z"/>
+<path fill="#101C29" d="M134 104 L157 127 L134 150 L111 127 Z"/>
+<g fill="#2DD4BF">
+<path d="M120 0 H148 L143 55 H125 Z"/>
+<path d="M63 23 L98 62 L80 75 L44 42 Z"/>
+<path d="M205 23 L224 42 L188 75 L170 62 Z"/>
+<path d="M44 205 L80 176 L98 189 L63 224 Z"/>
+<path d="M170 189 L188 176 L224 205 L205 224 Z"/>
+<path d="M125 190 H143 L148 241 H120 Z"/>
+</g>
+<path fill="#D9AC42" d="M1 127 L27 108 V146 Z M267 127 L241 108 V146 Z"/>
+</g></g><g transform="translate(149 24.5)"><g id="wordmark" fill="#101C29">
+<path d="M0 0 H20 V67 H0 Z M20 30 L50 0 H74 L40 32 L77 67 H52 L20 38 Z"/>
+<path d="M83 0 H143 L135 14 H101 V24 H137 L134 37 H101 V53 H142 V67 H83 Z"/>
+<path fill-rule="evenodd" d="M149 0 H192 C208 0 214 8 214 21 C214 33 207 40 195 42 L219 67 H196 L167 37 V67 H149 Z M167 14 V28 H188 C193 28 196 26 196 21 C196 16 193 14 188 14 Z"/>
+<path d="M210 0 H232 L251 25 L267 0 H285 L260 40 V67 H242 V40 Z"/>
+<path d="M287 0 H308 L321 18 L336 0 H358 L332 32 L359 67 H336 L320 47 L304 67 H282 L310 34 Z"/>
+</g></g></g></svg>

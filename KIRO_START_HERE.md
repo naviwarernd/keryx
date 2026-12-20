@@ -1,0 +1,13 @@
+# Start here — copy this prompt into Kiro
+
+> You are building the Keryx advertising website, not a generic ad marketplace. Read README.md, .kiro/steering/, docs/01-product-blueprint.md through 06-founder-launch-checklist.md, and the three files in .kiro/specs/keryx-lead-launch/. Follow the agreed brand assets, launch requirements and architecture. Begin by summarizing the plan and any launch-blocking unknowns. Use stable compatible packages (no alpha/beta unless I approve); pin versions and lockfile. Implement Release A only, task by task, with real database persistence, authentication/authorization and actual form validation. Do not begin the keryx-pilot-operations specification until I explicitly authorize it. No fabricated client names, locations, reviews, traffic, metrics, partnership badges or prices. If no verified inventory exists, show the honest pre-launch state. Do not hardcode credentials or deploy automatically. Use the existing logos in public/brand and icon assets in public/icons. Before handing off, run lint, typecheck, tests, production build, and Playwright tests; report failures truthfully. Provide exact setup steps, environment configuration, migrations, seed scripts, owner decisions and a README. Keep the implementation compact and maintainable: no microservices, Redis or background worker for the first release unless requirements and measured need justify them. Do not use my personal or employer systems, data or credentials.
+
+## Working sequence
+- First ask Kiro to inspect the handoff and identify conflicts. Resolve only real blockers before work; do not stall on unknown future prices or inventory. Default to non-public preview and demo fixtures.
+- Approve tasks in .kiro/specs/keryx-lead-launch/tasks.md incrementally. Commit per milestone. Kiro must not mark a task complete unless acceptance tests are met.
+- Request a visual review of the responsive public pages and accessibility checks before connecting a domain.
+- Deploy a preview with a separate database, synthetic fixtures and non-delivering notification adapter. Approve content and privacy gate before enabling real lead capture in production.
+- When operational readiness justifies it, review the second spec, then repeat requirement/design/task approval for Release B. Retain the same app, DB and API conventions.
+
+## Definition of a successful handoff
+Working repository (not a mock UI), verified local and preview builds, migrations, screenshots of public/empty/admin/error states, reproducible test results, security checks, environment variable inventory, and documented founder-only setup. No credentials, private media or client contacts in source or logs.

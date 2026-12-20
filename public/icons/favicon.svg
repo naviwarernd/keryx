@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="268" height="268" viewBox="0 0 268 268" role="img" aria-label="Keryx icon"><title>Keryx icon</title><rect width="268" height="268" fill="#F7F3E9"/><g transform="translate(25 39) scale(.81)"><g id="symbol">
+<path fill="#087D79" fill-rule="evenodd" d="M36 118 C66 100 99 73 134 72 C169 72 202 101 232 118 L232 141 C202 157 169 180 134 180 C99 180 66 157 36 141 Z M134 76 L189 127 L134 177 L79 127 Z"/>
+<path fill="#101C29" d="M134 104 L157 127 L134 150 L111 127 Z"/>
+<g fill="#2DD4BF">
+<path d="M120 0 H148 L143 55 H125 Z"/>
+<path d="M63 23 L98 62 L80 75 L44 42 Z"/>
+<path d="M205 23 L224 42 L188 75 L170 62 Z"/>
+<path d="M44 205 L80 176 L98 189 L63 224 Z"/>
+<path d="M170 189 L188 176 L224 205 L205 224 Z"/>
+<path d="M125 190 H143 L148 241 H120 Z"/>
+</g>
+<path fill="#D9AC42" d="M1 127 L27 108 V146 Z M267 127 L241 108 V146 Z"/>
+</g></g></svg>

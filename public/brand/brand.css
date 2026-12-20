@@ -1,0 +1,16 @@
+/* KERYX brand tokens; use dark ink for body copy on cream. */
+:root {
+  --keryx-midnight: #101C29;
+  --keryx-teal: #087D79;
+  --keryx-turquoise: #2DD4BF;
+  --keryx-gold: #D9AC42;
+  --keryx-cream: #F7F3E9;
+  --keryx-background: var(--keryx-cream);
+  --keryx-foreground: var(--keryx-midnight);
+  --keryx-heading-font: "Space Grotesk", sans-serif;
+  --keryx-body-font: "Inter", system-ui, sans-serif;
+}
+[data-theme="dark"] {
+  --keryx-background: var(--keryx-midnight);
+  --keryx-foreground: var(--keryx-cream);
+}
