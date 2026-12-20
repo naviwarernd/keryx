@@ -103,3 +103,49 @@ Client components (`"use client"`): `SiteHeader` (mobile menu), `LeadForm`, `Tur
 **Lighthouse: not run.** It is not a project dependency and no Lighthouse run was possible in this environment, so no scores are claimed. The targets above remain targets.
 
 **Screenshots.** `docs/screenshots/not-found-{360,1440}.png` (a real unknown route) and `error-global-{360,1440}.png` (the root `global-error` page, reached by truncating one client-side RSC response in `tests/e2e/screenshots.spec.ts`; no test-only route exists in the app). The segment-level `error.tsx` is not shown separately.
+
+## Preview readiness (Task 11, repository side)
+
+Nothing here deploys anything. These are the repository controls the founder relies on when creating the preview and production environments.
+
+### Environment templates
+
+`.env.example` (local), `.env.preview.example` and `.env.production.example` hold names only, never values. `src/lib/env-example.test.ts` fails when `.env.example` and the `src/lib/env.ts` contract drift apart, and when a template contains an unknown name. Script-only variables (`SEED_CONFIRM_SYNTHETIC`, `SEED_DATABASE_LABEL`) and the test-only `TEST_DATABASE_URL` are listed explicitly in that test.
+
+Rules enforced at startup by `src/lib/env.ts`:
+
+- `APP_ENV=preview` accepts `EMAIL_MODE=log`, Turnstile test keys and http origins, and rejects `EMAIL_MODE=resend`. Previews never deliver live email.
+- `APP_ENV=production` rejects `EMAIL_MODE=log`, Turnstile test keys and non-https origins.
+- `ENABLE_PILOT_PORTAL=true` is rejected everywhere in Release A.
+
+### Seeding
+
+- `pnpm db:seed` refuses unless `APP_ENV=development`.
+- `pnpm db:seed:preview` writes the same synthetic data, and refuses unless all of these hold: `APP_ENV=preview`, `SEED_CONFIRM_SYNTHETIC=yes`, and `--database-label=<name>` (or `SEED_DATABASE_LABEL`) equal to the database name or host in `DATABASE_URL`. The database name must contain `preview`, `test` or `dev`, and neither the name, host nor label may contain `prod`. Refusals never print the connection string.
+
+### Health endpoint
+
+`GET /api/health` needs no login and returns `{ "status": "ok" | "degraded", "version", "appEnv", "db" }` with `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`. The database check is `SELECT 1` with a 2 second timeout. When it fails the status is 503 and `degraded`, with no error detail. The route is not in the sitemap, and robots.txt disallows `/api`.
+
+### Admin rate limits
+
+Admin mutations (POST, PATCH, PUT, DELETE) are limited to 120 per minute and lead exports to 10 per minute, per staff user, using the `rate_limit_window` table keyed by an HMAC of the staff user id (`RATE_LIMIT_HMAC_SECRET`). A limited request gets 429, `Retry-After` and the usual error envelope (`RATE_LIMITED`). When `RATE_LIMIT_HMAC_SECRET` is unset (local development), admin limiting is skipped; the secret is required whenever `ENABLE_PUBLIC_LEADS=true`, so production with leads on is always limited. Set it in every environment that serves staff.
+
+### Least-privilege runtime role
+
+Run the application as a role that cannot change the schema or the append-only triggers. Migrations run as a separate owner role through `DATABASE_MIGRATION_URL`. Recommended grants for the application role (replace `keryx_app`; set the password in the provider, not in the repository):
+
+```sql
+CREATE ROLE keryx_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO keryx_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO keryx_app;
+-- After each migration that adds tables, run the GRANT above again, or set default privileges for the owner role:
+-- ALTER DEFAULT PRIVILEGES FOR ROLE <migration_owner> IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO keryx_app;
+```
+
+No `TRIGGER`, `TRUNCATE` or ownership means the role cannot drop or disable triggers, truncate, or run DDL. `tests/integration/least-privilege-role.test.ts` proves this against a real PostgreSQL: UPDATE and DELETE on `audit_event` and `lead_note` fail through the triggers, TRUNCATE and DDL are denied, and lead submission and an admin status change plus note work as that role. Verify the same grants on the real provider before launch (Neon role setup is a founder step).
+
+### Migration and backup rehearsal
+
+`tests/integration/migration-upgrade.test.ts` (part of `pnpm test:integration`) and `pnpm db:rehearse` (needs a throwaway PostgreSQL in `TEST_DATABASE_URL` with a CREATEDB role) run three checks in disposable databases: all migrations on an empty database; the upgrade from 0000 to 0001 with synthetic rows (Release A has two migrations, so 0000 stands for the previous point), asserting rows are preserved and the triggers then block UPDATE and DELETE; and, when `pg_dump` and `pg_restore` are available, a dump and restore into a fresh database with matching row counts and triggers. When they are missing the run prints `NOT VERIFIED: pg_dump unavailable`. The embedded PostgreSQL used by the tests ships only `initdb`, `pg_ctl` and `postgres`, so backup and restore is not verified in that setup. Verify it with the provider's point-in-time restore on the real preview database.

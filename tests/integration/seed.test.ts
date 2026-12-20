@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { assertSeedAllowed, seedDevelopment, SeedRefusedError } from "../../src/db/seed";
+import { assertPreviewSeedAllowed, assertSeedAllowed, seedDevelopment, SeedRefusedError } from "../../src/db/seed";
 import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
 
 let database: TestDatabase;
@@ -51,5 +51,18 @@ describe("development seed", () => {
     }
     const readiness = (await database.pool.query(`SELECT DISTINCT status FROM readiness_record`)).rows;
     expect(readiness).toEqual([{ status: "PENDING" }]);
+  });
+});
+
+describe("preview seed guard against the disposable database", () => {
+  it("seeds only when every guard passes, using the real database name as the label", async () => {
+    const guarded = { APP_ENV: "preview", SEED_CONFIRM_SYNTHETIC: "yes", DATABASE_URL: database.url };
+    expect(() => assertPreviewSeedAllowed({ ...guarded, SEED_CONFIRM_SYNTHETIC: undefined }, database.name)).toThrow(SeedRefusedError);
+    expect(() => assertPreviewSeedAllowed({ ...guarded, APP_ENV: "production" }, database.name)).toThrow(SeedRefusedError);
+    expect(() => assertPreviewSeedAllowed(guarded, "some_other_database")).toThrow(SeedRefusedError);
+    // The disposable database name is keryx_test_<hex>, so the "test" allowlist rule applies.
+    assertPreviewSeedAllowed(guarded, database.name);
+    await seedDevelopment(database.db);
+    expect((await counts()).sites).toBe(2);
   });
 });

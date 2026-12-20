@@ -16,6 +16,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "db:seed:preview": "tsx scripts/seed-preview.ts",
+    "db:rehearse": "tsx scripts/rehearse-migrations.ts",
     "admin:bootstrap": "tsx --conditions react-server scripts/bootstrap-admin.ts",
     "test:integration": "tsx tests/integration/run.ts",
     "test:e2e": "playwright test",

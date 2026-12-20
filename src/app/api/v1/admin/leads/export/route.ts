@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export function GET(request: Request): Promise<Response> {
-  return adminRoute(request, { mutating: false }, async ({ staff, db, requestId }) => {
+  return adminRoute(request, { mutating: false, rateLimit: "export" }, async ({ staff, db, requestId }) => {
     const parsed = parseFilters(new URL(request.url).searchParams);
     if (!parsed.ok) return validationError(parsed.fields, requestId);
     const { csv } = await exportCsv(db, staff, parsed.data, requestId);

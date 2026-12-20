@@ -54,6 +54,11 @@ const envSchema = z
     // Release A has no advertiser portal.
     if (env.ENABLE_PILOT_PORTAL) fail("ENABLE_PILOT_PORTAL", "must be false in Release A");
 
+    // Previews never deliver live email: they may hold test data and share no real recipients.
+    if (env.APP_ENV === "preview" && env.EMAIL_MODE === "resend") {
+      fail("EMAIL_MODE", "resend is not allowed in preview; previews use log mode");
+    }
+
     if (production) {
       if (!env.APP_URL.startsWith("https://")) fail("APP_URL", "must be https in production");
       if (!env.NEXT_PUBLIC_SITE_URL.startsWith("https://")) fail("NEXT_PUBLIC_SITE_URL", "must be https in production");
@@ -95,6 +100,9 @@ const envSchema = z
       fail("DATABASE_URL", "required when ENABLE_PUBLIC_INVENTORY=true");
     }
   });
+
+/** Every variable name the contract reads. Used by the .env.example sync test. */
+export const ENV_KEYS: readonly string[] = Object.keys(envSchema.shape);
 
 export type Env = z.infer<typeof envSchema>;
 

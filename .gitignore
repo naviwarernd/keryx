@@ -4,10 +4,12 @@ node_modules/
 .next/
 out/
 next-env.d.ts
-# env files (only .env.example is committed)
+# env files (only the .env.*.example templates are committed)
 .env
 .env.*
 !.env.example
+!.env.preview.example
+!.env.production.example
 # testing and tooling
 coverage/
 *.tsbuildinfo
