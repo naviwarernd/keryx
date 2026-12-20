@@ -10,6 +10,8 @@ export const POOL_IDLE_TIMEOUT_MS = 10_000;
 export const POOL_CONNECTION_TIMEOUT_MS = 5_000;
 
 export type Database = NodePgDatabase<typeof schema>;
+/** Either the pool-backed database or an open transaction. Repos accept this and never open their own. */
+export type DbExecutor = Pick<Database, "select" | "insert" | "update" | "delete" | "execute">;
 
 let pool: Pool | undefined;
 let database: Database | undefined;
