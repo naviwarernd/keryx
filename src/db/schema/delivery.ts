@@ -1,0 +1,327 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  check,
+  date,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { placement, site } from "./catalog";
+import { booking, bookingLine } from "./commercial";
+import { staff, user } from "./identity";
+import { organization } from "./tenancy";
+
+/**
+ * Release B (B1) creative, file, delivery, evidence, incident, report and settlement tables.
+ * Published reports and creative bytes are immutable (triggers in drizzle/0003).
+ */
+
+export const FILE_CATEGORIES = ["CREATIVE", "EVIDENCE", "INVOICE", "REPORT", "CONTRACT", "OTHER"] as const;
+export const FILE_ACCESS = ["PRIVATE", "PUBLIC"] as const;
+export const FILE_STATUSES = ["UPLOADING", "QUARANTINED", "VERIFIED", "REJECTED"] as const;
+export const CREATIVE_STATUSES = ["UPLOADED", "QUARANTINED", "IN_REVIEW", "APPROVED", "REJECTED", "SUPERSEDED"] as const;
+export const DELIVERY_OUTCOMES = ["COMPLETED", "PARTIAL", "FAILED", "SKIPPED"] as const;
+export const EVIDENCE_KINDS = ["WALL_POSTED", "WALL_INSPECTION", "WALL_REMOVED", "SCREEN_REPORT"] as const;
+export const EVIDENCE_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
+export const INCIDENT_STATES = ["OPEN", "RESOLVED"] as const;
+export const INCIDENT_DECISIONS = ["NONE", "MAKEGOOD", "CREDIT"] as const;
+export const REPORT_STATUSES = ["DRAFT", "APPROVED", "PUBLISHED"] as const;
+export const SETTLEMENT_STATUSES = ["DRAFT", "APPROVED", "PAID"] as const;
+
+const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
+const pesewas = (name: string) => bigint(name, { mode: "number" });
+const SHA256 = "^[0-9a-f]{64}$";
+
+/** Opaque storage key; the filename and content type from the client are never trusted. */
+export const fileAsset = pgTable(
+  "file_asset",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // Null for private admin assets.
+    organizationId: uuid("organization_id").references(() => organization.id, { onDelete: "restrict" }),
+    category: text("category", { enum: FILE_CATEGORIES }).notNull(),
+    storageKey: text("storage_key").notNull(),
+    mime: text("mime").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    sha256: text("sha256"),
+    access: text("access", { enum: FILE_ACCESS }).notNull().default("PRIVATE"),
+    status: text("status", { enum: FILE_STATUSES }).notNull().default("UPLOADING"),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("file_asset_storage_key_key").on(t.storageKey),
+    index("file_asset_org_idx").on(t.organizationId, t.category),
+    check("file_asset_category_check", sql`${t.category} in (${inList(FILE_CATEGORIES)})`),
+    check("file_asset_access_check", sql`${t.access} in (${inList(FILE_ACCESS)})`),
+    check("file_asset_status_check", sql`${t.status} in (${inList(FILE_STATUSES)})`),
+    check("file_asset_size_check", sql`${t.sizeBytes} > 0`),
+    check("file_asset_key_check", sql`char_length(${t.storageKey}) > 0 and char_length(btrim(${t.mime})) > 0`),
+    check("file_asset_sha256_check", sql`${t.sha256} is null or ${t.sha256} ~ '${sql.raw(SHA256)}'`),
+    check("file_asset_verified_check", sql`${t.status} <> 'VERIFIED' or (${t.verifiedAt} is not null and ${t.sha256} is not null)`),
+  ],
+);
+
+/** Immutable bytes: file, hash, mime and dimensions never change; only the review fields do (trigger). */
+export const creativeVersion = pgTable(
+  "creative_version",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    bookingId: uuid("booking_id")
+      .notNull()
+      .references(() => booking.id, { onDelete: "restrict" }),
+    bookingLineId: uuid("booking_line_id"),
+    versionNo: integer("version_no").notNull(),
+    fileAssetId: uuid("file_asset_id")
+      .notNull()
+      .references(() => fileAsset.id, { onDelete: "restrict" }),
+    sha256: text("sha256").notNull(),
+    mime: text("mime").notNull(),
+    widthPx: integer("width_px"),
+    heightPx: integer("height_px"),
+    durationMs: integer("duration_ms"),
+    status: text("status", { enum: CREATIVE_STATUSES }).notNull().default("UPLOADED"),
+    uploadedBy: text("uploaded_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    decisionBy: text("decision_by").references(() => staff.userId, { onDelete: "restrict" }),
+    decisionAt: timestamp("decision_at", { withTimezone: true }),
+    rejectionReason: text("rejection_reason"),
+    rightsAckAt: timestamp("rights_ack_at", { withTimezone: true }),
+    // Private: regulatory clearance reference where one applies.
+    regulatoryClearanceRef: text("regulatory_clearance_ref"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    version: integer("version").notNull().default(1),
+  },
+  (t) => [
+    // version_no is unique per scope: the booking when no line is given, otherwise the booking line.
+    uniqueIndex("creative_version_scope_key").on(t.bookingId, sql`coalesce(${t.bookingLineId}, '00000000-0000-0000-0000-000000000000'::uuid)`, t.versionNo),
+    // A line, when given, must belong to the same booking (composite FK, ignored when the line is null).
+    foreignKey({
+      name: "creative_version_line_booking_fk",
+      columns: [t.bookingLineId, t.bookingId],
+      foreignColumns: [bookingLine.id, bookingLine.bookingId],
+    }).onDelete("restrict"),
+    index("creative_version_booking_idx").on(t.bookingId, t.status),
+    index("creative_version_line_idx").on(t.bookingLineId),
+    index("creative_version_file_idx").on(t.fileAssetId),
+    check("creative_version_status_check", sql`${t.status} in (${inList(CREATIVE_STATUSES)})`),
+    check("creative_version_no_check", sql`${t.versionNo} >= 1`),
+    check("creative_version_sha256_check", sql`${t.sha256} ~ '${sql.raw(SHA256)}'`),
+    check("creative_version_dimensions_check", sql`(${t.widthPx} is null or ${t.widthPx} > 0) and (${t.heightPx} is null or ${t.heightPx} > 0) and (${t.durationMs} is null or ${t.durationMs} > 0)`),
+    check("creative_version_decision_check", sql`${t.status} not in ('APPROVED', 'REJECTED') or (${t.decisionBy} is not null and ${t.decisionAt} is not null)`),
+    check("creative_version_approved_rights_check", sql`${t.status} <> 'APPROVED' or ${t.rightsAckAt} is not null`),
+    check("creative_version_rejection_check", sql`${t.status} <> 'REJECTED' or (${t.rejectionReason} is not null and char_length(btrim(${t.rejectionReason})) > 0)`),
+    check("creative_version_version_check", sql`${t.version} >= 1`),
+  ],
+);
+
+/**
+ * Device play log. `booking_line_id` and `creative_version_id` are null until an event is matched to an
+ * authorized booking line; only completed, matched, validated plays count (a service rule). Rows are not
+ * made append-only here because docs/03 leaves correction and retention policy open.
+ */
+export const deliveryEvent = pgTable(
+  "delivery_event",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sourceSystem: text("source_system").notNull(),
+    deviceRef: text("device_ref").notNull(),
+    externalEventId: text("external_event_id").notNull(),
+    placementId: uuid("placement_id")
+      .notNull()
+      .references(() => placement.id, { onDelete: "restrict" }),
+    bookingLineId: uuid("booking_line_id").references(() => bookingLine.id, { onDelete: "restrict" }),
+    creativeVersionId: uuid("creative_version_id").references(() => creativeVersion.id, { onDelete: "restrict" }),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    durationMs: integer("duration_ms"),
+    outcome: text("outcome", { enum: DELIVERY_OUTCOMES }).notNull(),
+    ingestionBatchId: text("ingestion_batch_id").notNull(),
+    validatedAt: timestamp("validated_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("delivery_event_source_key").on(t.sourceSystem, t.deviceRef, t.externalEventId),
+    index("delivery_event_line_idx").on(t.bookingLineId, t.startedAt),
+    index("delivery_event_placement_idx").on(t.placementId, t.startedAt),
+    index("delivery_event_batch_idx").on(t.ingestionBatchId),
+    check("delivery_event_outcome_check", sql`${t.outcome} in (${inList(DELIVERY_OUTCOMES)})`),
+    check("delivery_event_ids_check", sql`char_length(btrim(${t.sourceSystem})) > 0 and char_length(btrim(${t.deviceRef})) > 0 and char_length(btrim(${t.externalEventId})) > 0`),
+    check("delivery_event_duration_check", sql`${t.durationMs} is null or ${t.durationMs} >= 0`),
+    check("delivery_event_times_check", sql`${t.completedAt} is null or ${t.completedAt} >= ${t.startedAt}`),
+    check("delivery_event_completed_check", sql`${t.outcome} <> 'COMPLETED' or (${t.completedAt} is not null and ${t.durationMs} is not null)`),
+    check("delivery_event_match_check", sql`${t.creativeVersionId} is null or ${t.bookingLineId} is not null`),
+  ],
+);
+
+export const evidence = pgTable(
+  "evidence",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    bookingLineId: uuid("booking_line_id")
+      .notNull()
+      .references(() => bookingLine.id, { onDelete: "restrict" }),
+    fileAssetId: uuid("file_asset_id")
+      .notNull()
+      .references(() => fileAsset.id, { onDelete: "restrict" }),
+    kind: text("kind", { enum: EVIDENCE_KINDS }).notNull(),
+    capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
+    locationVerificationMethod: text("location_verification_method").notNull(),
+    status: text("status", { enum: EVIDENCE_STATUSES }).notNull().default("PENDING"),
+    reviewedBy: text("reviewed_by").references(() => staff.userId, { onDelete: "restrict" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    version: integer("version").notNull().default(1),
+  },
+  (t) => [
+    uniqueIndex("evidence_file_asset_key").on(t.fileAssetId),
+    index("evidence_line_idx").on(t.bookingLineId, t.kind),
+    check("evidence_kind_check", sql`${t.kind} in (${inList(EVIDENCE_KINDS)})`),
+    check("evidence_status_check", sql`${t.status} in (${inList(EVIDENCE_STATUSES)})`),
+    check("evidence_method_check", sql`char_length(btrim(${t.locationVerificationMethod})) > 0`),
+    check("evidence_reviewed_check", sql`${t.status} = 'PENDING' or (${t.reviewedBy} is not null and ${t.reviewedAt} is not null)`),
+    check("evidence_version_check", sql`${t.version} >= 1`),
+  ],
+);
+
+export const incident = pgTable(
+  "incident",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    placementId: uuid("placement_id")
+      .notNull()
+      .references(() => placement.id, { onDelete: "restrict" }),
+    openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    cause: text("cause").notNull(),
+    // Contract interval affected by the incident (UTC instants).
+    affectedFrom: timestamp("affected_from", { withTimezone: true }),
+    affectedTo: timestamp("affected_to", { withTimezone: true }),
+    state: text("state", { enum: INCIDENT_STATES }).notNull().default("OPEN"),
+    response: text("response"),
+    makegoodDecision: text("makegood_decision", { enum: INCIDENT_DECISIONS }),
+    decidedBy: text("decided_by").references(() => staff.userId, { onDelete: "restrict" }),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => staff.userId, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    version: integer("version").notNull().default(1),
+  },
+  (t) => [
+    index("incident_placement_idx").on(t.placementId, t.state),
+    check("incident_state_check", sql`${t.state} in (${inList(INCIDENT_STATES)})`),
+    check("incident_decision_check", sql`${t.makegoodDecision} is null or ${t.makegoodDecision} in (${inList(INCIDENT_DECISIONS)})`),
+    check("incident_cause_check", sql`char_length(btrim(${t.cause})) > 0`),
+    check("incident_affected_check", sql`${t.affectedFrom} is null or ${t.affectedTo} is null or ${t.affectedTo} > ${t.affectedFrom}`),
+    check(
+      "incident_resolved_check",
+      sql`(${t.state} = 'OPEN' and ${t.resolvedAt} is null) or (${t.state} = 'RESOLVED' and ${t.resolvedAt} is not null and ${t.resolvedAt} >= ${t.openedAt})`,
+    ),
+    check("incident_decision_by_check", sql`${t.makegoodDecision} is null or ${t.decidedBy} is not null`),
+    check("incident_version_check", sql`${t.version} >= 1`),
+  ],
+);
+
+/** `revision` is the report revision (docs/03 "version"); `version` is the optimistic-lock counter as elsewhere. */
+export const report = pgTable(
+  "report",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    bookingId: uuid("booking_id")
+      .notNull()
+      .references(() => booking.id, { onDelete: "restrict" }),
+    revision: integer("revision").notNull().default(1),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().defaultNow(),
+    sourceCoverage: jsonb("source_coverage").notNull(),
+    metricsSnapshot: jsonb("metrics_snapshot").notNull(),
+    status: text("status", { enum: REPORT_STATUSES }).notNull().default("DRAFT"),
+    fileAssetId: uuid("file_asset_id").references(() => fileAsset.id, { onDelete: "restrict" }),
+    approvedBy: text("approved_by").references(() => staff.userId, { onDelete: "restrict" }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    publishedBy: text("published_by").references(() => staff.userId, { onDelete: "restrict" }),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    version: integer("version").notNull().default(1),
+  },
+  (t) => [
+    uniqueIndex("report_booking_period_revision_key").on(t.bookingId, t.periodStart, t.periodEnd, t.revision),
+    index("report_booking_idx").on(t.bookingId, t.status),
+    check("report_status_check", sql`${t.status} in (${inList(REPORT_STATUSES)})`),
+    check("report_revision_check", sql`${t.revision} >= 1`),
+    check("report_period_check", sql`${t.periodEnd} > ${t.periodStart}`),
+    check(
+      "report_status_fields_check",
+      sql`(${t.status} = 'DRAFT' and ${t.publishedAt} is null)
+        or (${t.status} = 'APPROVED' and ${t.approvedBy} is not null and ${t.approvedAt} is not null and ${t.publishedAt} is null)
+        or (${t.status} = 'PUBLISHED' and ${t.approvedBy} is not null and ${t.approvedAt} is not null and ${t.publishedBy} is not null and ${t.publishedAt} is not null)`,
+    ),
+    check("report_version_check", sql`${t.version} >= 1`),
+  ],
+);
+
+export const settlement = pgTable(
+  "settlement",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => site.id, { onDelete: "restrict" }),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    revision: integer("revision").notNull().default(1),
+    // Contract share snapshot in basis points (10000 = 100%).
+    shareBps: integer("share_bps").notNull(),
+    // Attributable verified media receipts net of refunds; tax and production are excluded.
+    attributableReceiptsPesewas: pesewas("attributable_receipts_pesewas").notNull(),
+    allocationMethod: text("allocation_method").notNull(),
+    amountDuePesewas: pesewas("amount_due_pesewas").notNull(),
+    status: text("status", { enum: SETTLEMENT_STATUSES }).notNull().default("DRAFT"),
+    manualPaidRef: text("manual_paid_ref"),
+    approvedBy: text("approved_by").references(() => staff.userId, { onDelete: "restrict" }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => staff.userId, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    version: integer("version").notNull().default(1),
+  },
+  (t) => [
+    uniqueIndex("settlement_site_period_revision_key").on(t.siteId, t.periodStart, t.periodEnd, t.revision),
+    index("settlement_status_idx").on(t.status),
+    check("settlement_status_check", sql`${t.status} in (${inList(SETTLEMENT_STATUSES)})`),
+    check("settlement_revision_check", sql`${t.revision} >= 1`),
+    check("settlement_period_check", sql`${t.periodEnd} > ${t.periodStart}`),
+    check("settlement_share_check", sql`${t.shareBps} between 0 and 10000`),
+    check("settlement_amounts_check", sql`${t.attributableReceiptsPesewas} >= 0 and ${t.amountDuePesewas} >= 0 and ${t.amountDuePesewas} <= ${t.attributableReceiptsPesewas}`),
+    check("settlement_method_check", sql`char_length(btrim(${t.allocationMethod})) > 0`),
+    check(
+      "settlement_status_fields_check",
+      sql`(${t.status} = 'DRAFT' and ${t.paidAt} is null and ${t.manualPaidRef} is null)
+        or (${t.status} = 'APPROVED' and ${t.approvedBy} is not null and ${t.approvedAt} is not null and ${t.paidAt} is null and ${t.manualPaidRef} is null)
+        or (${t.status} = 'PAID' and ${t.approvedBy} is not null and ${t.approvedAt} is not null and ${t.paidAt} is not null and ${t.manualPaidRef} is not null and char_length(btrim(${t.manualPaidRef})) > 0)`,
+    ),
+    check("settlement_version_check", sql`${t.version} >= 1`),
+  ],
+);

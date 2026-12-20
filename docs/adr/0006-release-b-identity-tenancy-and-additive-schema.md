@@ -33,3 +33,12 @@ organization, membership, invitation, inventory_unit, quote, quote_line, booking
 - `reservation` owner rules: HELD owns a `quote_line`, COMMITTED owns a `booking_line`. Use a CHECK that exactly the matching owner column is set for each active state.
 - Date ranges use `date` columns, [start, end), interpreted in Africa/Accra (docs/03 conventions).
 - Money is integer pesewas, currency GHS, matching A.
+
+## B1 resolutions (migrations 0002 and 0003, release 0.12.0)
+- `delivery_event`: unique index on (source_system, device_ref, external_event_id). Rows are not append-only yet, because docs/03 does not say how corrections or validation updates work. `booking_line_id` and `creative_version_id` are nullable so unmatched events can be stored, but a creative version requires a booking line.
+- `creative_version`: `version_no` is unique per (booking_id, coalesce(booking_line_id, nil uuid), version_no), an expression unique index. A composite foreign key (booking_line_id, booking_id) to `booking_line(id, booking_id)` makes a line belong to the same booking. Bytes (file, hash, mime, dimensions, numbering, uploader) are immutable by trigger. It references `file_asset` rather than a free `file_ref`.
+- `reservation`: CHECK `reservation_owner_check`. HELD: quote line, expiry, no booking line. COMMITTED: booking line only, no quote line, no expiry. RELEASED: exactly one owner. EXPIRED: quote line only. Provenance of a commitment is `booking_line.quote_line_id`. Partial unique indexes stop one line from holding or committing the same unit twice. A trigger rejects active rows on units that are not sellable, not ACTIVE, or outside their active window. HOST units are non-sellable by CHECK on the unit key.
+- Dates are `date` columns, half open [start, end). The exclusion constraint is exactly the docs/03 text.
+- No A table was changed. `lead` gets no organization column (see the table above): `quote.lead_id` and `quote.organization_id` carry the link.
+- Not enforced in SQL (service rules, B3 and later): quote totals equal the sum of lines, unit count equals approved capacity, a line with a null placement is only allowed on a conditional quote, readiness and quote validity re-checks, hold expiry sweeps, and payment status derivation.
+- Open owner items remain in `docs/release-b-readiness.md` (Neon `btree_gist`, customer sign-in method, hold duration, tax and settlement rules).

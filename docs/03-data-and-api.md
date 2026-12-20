@@ -69,6 +69,12 @@ State/check details: lead transition table in A design. Listing gate requires bo
 | report | id, booking_id, version, period, generated_at, source/coverage metadata, metrics snapshot, status DRAFT/APPROVED/PUBLISHED, private file optional; published immutable revision; customer sees own org only |
 | settlement | id, site_id, period, contract share_bps snapshot, attributable verified media receipts net of refunds (exclude tax/production), allocation method, amount due, status DRAFT/APPROVED/PAID, manual paid ref; unique site+period+revision; audit |
  
+B1 implementation notes (migrations 0002 and 0003; columns beyond the table above, and choices where the table is open):
+- `invitation.role` records the membership role the invite grants. `organization.lifecycle` is ACTIVE/SUSPENDED/ARCHIVED. `quote` gains `revision` and `supersedes_quote_id` for amendments, and `created_by`. `creative_version` references `file_asset_id` (with `sha256`/`mime` copied for immutability) instead of a free `file_ref`. `report.revision` is the report revision from "version"; `version` stays the optimistic-lock counter. `payment_record` has `provider`, `normalized_reference` and `decision_reason`.
+- COMMITTED reservations own `booking_line_id` only; converting a HELD row sets `quote_line_id` to null in the same UPDATE, so there is no gap. Provenance stays on `booking_line.quote_line_id`.
+- Payment reference uniqueness is per method, upper-cased provider and normalized reference, ignoring REJECTED rows. `delivery_event.booking_line_id` and `creative_version_id` are nullable until matched. `settlement` and `report` use `period_start`/`period_end` dates.
+- Database enforced: exclusion constraint, sellable-unit guard, accepted quote and line immutability, booking requires an accepted non-conditional quote of the same organization, booking line immutability (only the approved creative pointer moves), creative bytes, invoice amounts and final VOID, payment record amounts and references, published report revisions.
+
 Schema includes private readiness docs and device mappings when actual CMS selected. Quote accepted with no inventory is NOT confirmed; conditional quote never holds/creates booking before eligibility. Existing lead is linked to organization on qualification; do not auto-merge by contact or expose another organization's lead. Use explicit owner linking with audit.
 
 ### Critical reservation algorithm (B)

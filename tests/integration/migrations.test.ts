@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runMigrations } from "../../src/db/migrate";
+import { EXPECTED_TRIGGERS, migrationsPrefix } from "../../src/db/rehearsal";
 import { createEmptyDatabase, type TestDatabase } from "./helpers/database";
 
 const RELEASE_A_TABLES = [
@@ -21,9 +22,9 @@ const RELEASE_A_TABLES = [
 ];
 
 const RELEASE_B_TABLES = [
-  "organization", "membership", "invitation", "inventory_unit", "quote", "quote_line", "booking", "booking_line",
-  "reservation", "creative_version", "file_asset", "invoice", "payment_record", "delivery_event", "evidence",
-  "incident", "report", "settlement",
+  "booking", "booking_line", "creative_version", "delivery_event", "evidence", "file_asset", "incident", "inventory_unit",
+  "invitation", "invoice", "membership", "organization", "payment_record", "quote", "quote_line", "report", "reservation",
+  "settlement",
 ];
 
 describe("migrations from an empty database", () => {
@@ -40,19 +41,32 @@ describe("migrations from an empty database", () => {
     await database.drop();
   });
 
-  it("creates exactly the Release A tables (plus the migrator bookkeeping)", async () => {
+  it("creates exactly the Release A and Release B tables (plus the migrator bookkeeping)", async () => {
     const result = await database.pool.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
     );
-    expect(result.rows.map((r) => r.table_name)).toEqual(RELEASE_A_TABLES);
+    expect(result.rows.map((r) => r.table_name)).toEqual([...RELEASE_A_TABLES, ...RELEASE_B_TABLES].sort());
   });
 
-  it("creates no Release B tables and no reservation exclusion constraint", async () => {
-    const tables = await database.pool.query<{ table_name: string }>(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`);
-    const names = tables.rows.map((r) => r.table_name);
-    for (const b of RELEASE_B_TABLES) expect(names).not.toContain(b);
-    const exclusion = await database.pool.query(`SELECT 1 FROM pg_constraint WHERE contype = 'x'`);
-    expect(exclusion.rowCount).toBe(0);
+  it("creates the reservation exclusion constraint and btree_gist", async () => {
+    const exclusion = await database.pool.query<{ conname: string }>(`SELECT conname FROM pg_constraint WHERE contype = 'x'`);
+    expect(exclusion.rows.map((r) => r.conname)).toEqual(["reservation_active_exclusion"]);
+    const ext = await database.pool.query(`SELECT 1 FROM pg_extension WHERE extname = 'btree_gist'`);
+    expect(ext.rowCount).toBe(1);
+  });
+
+  it("the v0.11.0 migration set (0000+0001) alone creates only the Release A tables and no exclusion constraint", async () => {
+    const prefix = migrationsPrefix(2);
+    const scratch = await createEmptyDatabase();
+    try {
+      await runMigrations(scratch.url, prefix.folder);
+      const tables = await scratch.pool.query<{ table_name: string }>(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`);
+      expect(tables.rows.map((r) => r.table_name)).toEqual(RELEASE_A_TABLES);
+      expect((await scratch.pool.query(`SELECT 1 FROM pg_constraint WHERE contype = 'x'`)).rowCount).toBe(0);
+    } finally {
+      prefix.cleanup();
+      await scratch.drop();
+    }
   });
 
   it("is re-runnable as a no-op", async () => {
@@ -60,20 +74,14 @@ describe("migrations from an empty database", () => {
     const before = await count();
     await runMigrations(database.url);
     expect(await count()).toBe(before);
-    expect(before).toBeGreaterThanOrEqual(2);
+    expect(before).toBe(4);
   });
 
   it("installs the append-only and immutability triggers", async () => {
     const result = await database.pool.query<{ tgname: string }>(
       `SELECT tgname FROM pg_trigger WHERE NOT tgisinternal ORDER BY tgname`,
     );
-    expect(result.rows.map((r) => r.tgname)).toEqual([
-      "audit_event_append_only",
-      "audit_event_no_truncate",
-      "lead_immutable_fields",
-      "lead_note_append_only",
-      "lead_note_no_truncate",
-    ]);
+    expect(result.rows.map((r) => r.tgname)).toEqual(EXPECTED_TRIGGERS);
   });
 
   it("uses UUID defaults for domain tables and text ids for auth tables", async () => {

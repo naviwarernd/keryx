@@ -9,14 +9,53 @@ import { MIGRATIONS_FOLDER, runMigrations } from "./migrate";
 /**
  * Migration upgrade and backup/restore rehearsal against disposable databases. Used by
  * `pnpm db:rehearse` and tests/integration/migration-upgrade.test.ts. It never prints connection strings.
- * Release A has two migrations: 0000 (schema) and 0001 (append-only and immutability triggers). The
- * "previous release" point is therefore "0000 applied": the rehearsal seeds synthetic rows there, applies 0001,
- * and asserts the rows survive and the triggers now hold.
+ * Release A has two migrations: 0000 (schema) and 0001 (append-only and immutability triggers); together they are
+ * the v0.11.0 schema. Release B adds 0002 (tables) and 0003 (btree_gist, exclusion constraint, triggers). The
+ * rehearsal covers (a) a full apply to an empty database, (b) 0000 to the latest with synthetic rows, and
+ * (c) the real v0.11.0 upgrade (0000+0001 to latest) with synthetic rows, followed by backup and restore.
  */
 
 export type RehearsalStep = { name: string; status: "ok" | "NOT VERIFIED"; detail?: string };
 
-export const EXPECTED_TRIGGERS = ["audit_event_append_only", "audit_event_no_truncate", "lead_immutable_fields", "lead_note_append_only", "lead_note_no_truncate"];
+/** Release A triggers (migration 0001). The v0.11.0 schema is migrations 0000 + 0001. */
+export const RELEASE_A_TRIGGERS = ["audit_event_append_only", "audit_event_no_truncate", "lead_immutable_fields", "lead_note_append_only", "lead_note_no_truncate"];
+/** Release B triggers (migration 0003). */
+export const RELEASE_B_TRIGGERS = [
+  "booking_immutable_fields",
+  "booking_line_guard",
+  "booking_line_immutable",
+  "booking_requires_accepted_quote",
+  "creative_version_immutable",
+  "invoice_immutable",
+  "invoice_void_final",
+  "payment_record_immutable",
+  "quote_accepted_immutable",
+  "quote_line_frozen_when_accepted",
+  "report_published_immutable",
+  "reservation_unit_guard",
+];
+export const EXPECTED_TRIGGERS = [...RELEASE_A_TRIGGERS, ...RELEASE_B_TRIGGERS].sort();
+/** Release B tables added by migration 0002 (additive; empty after an upgrade). */
+export const RELEASE_B_TABLES = [
+  "booking",
+  "booking_line",
+  "creative_version",
+  "delivery_event",
+  "evidence",
+  "file_asset",
+  "incident",
+  "inventory_unit",
+  "invitation",
+  "invoice",
+  "membership",
+  "organization",
+  "payment_record",
+  "quote",
+  "quote_line",
+  "report",
+  "reservation",
+  "settlement",
+];
 
 /** Copies the first `count` migrations (by journal order) into a temp folder usable as a migrationsFolder. */
 export function migrationsPrefix(count: number, source = MIGRATIONS_FOLDER): { folder: string; cleanup: () => void } {
@@ -91,6 +130,11 @@ export async function insertSyntheticRows(pool: Pool): Promise<void> {
   await pool.query(`INSERT INTO audit_event (actor_type, entity_type, entity_id, action) VALUES ('SYSTEM', 'lead', $1, 'rehearsal.created')`, [leadId]);
 }
 
+async function hasReservationExclusion(pool: Pool): Promise<boolean> {
+  const result = await pool.query(`SELECT 1 FROM pg_constraint WHERE conname = 'reservation_active_exclusion' AND contype = 'x'`);
+  return result.rowCount === 1;
+}
+
 function sqlState(promise: Promise<unknown>): Promise<string> {
   return promise.then(
     () => "succeeded",
@@ -162,6 +206,8 @@ export async function rehearseMigrations(adminUrl: string): Promise<RehearsalSte
     await runMigrations(url);
     const tables = await listTables(pool);
     assert(tables.includes("lead") && tables.includes("audit_event") && tables.includes("rate_limit_window"), "expected Release A tables after a full apply");
+    for (const table of RELEASE_B_TABLES) assert(tables.includes(table), `expected Release B table ${table} after a full apply`);
+    assert(await hasReservationExclusion(pool), "expected reservation_active_exclusion after a full apply");
     assert(JSON.stringify(await listTriggers(pool)) === JSON.stringify(EXPECTED_TRIGGERS), "expected append-only and immutability triggers after a full apply");
     steps.push({ name: "apply all migrations to an empty database", status: "ok", detail: `${tables.length} tables, ${EXPECTED_TRIGGERS.length} triggers` });
   });
@@ -174,33 +220,60 @@ export async function rehearseMigrations(adminUrl: string): Promise<RehearsalSte
     } finally {
       previous.cleanup();
     }
-    assert((await listTriggers(pool)).length === 0, "previous point must not have the 0001 triggers yet");
+    assert((await listTriggers(pool)).length === 0, "the 0000 point must not have the 0001 triggers yet");
     await insertSyntheticRows(pool);
     const before = await rowCounts(pool);
     const beforeLead = (await pool.query(`SELECT reference, name, normalized_email FROM lead`)).rows;
 
     await runMigrations(url);
-    assert(JSON.stringify(await rowCounts(pool)) === JSON.stringify(before), "row counts changed during the upgrade");
+    const afterCounts = await rowCounts(pool);
+    for (const [table, count] of Object.entries(before)) assert(afterCounts[table] === count, `row count of ${table} changed during the upgrade`);
     assert(JSON.stringify((await pool.query(`SELECT reference, name, normalized_email FROM lead`)).rows) === JSON.stringify(beforeLead), "lead values changed during the upgrade");
     assert(JSON.stringify(await listTriggers(pool)) === JSON.stringify(EXPECTED_TRIGGERS), "triggers missing after the upgrade");
     assert((await sqlState(pool.query(`UPDATE audit_event SET action = 'tampered'`))) === "23000", "audit_event must be append-only after the upgrade");
     assert((await sqlState(pool.query(`DELETE FROM lead_note`))) === "23000", "lead_note must be append-only after the upgrade");
-    steps.push({ name: "upgrade 0000 to 0001 with synthetic rows", status: "ok", detail: "rows preserved, triggers now block UPDATE and DELETE" });
+    steps.push({ name: "upgrade 0000 to the latest migration with synthetic rows", status: "ok", detail: "rows preserved, triggers now block UPDATE and DELETE" });
+  });
 
-    // (c) Backup and restore.
+  // (c) The v0.11.0 schema (0000 + 0001) upgraded to the Release B migrations, with data present, then backup and restore.
+  await withScratchDatabase(adminUrl, async (url, pool) => {
+    const v011 = migrationsPrefix(2);
+    try {
+      await runMigrations(url, v011.folder);
+    } finally {
+      v011.cleanup();
+    }
+    assert(JSON.stringify(await listTriggers(pool)) === JSON.stringify(RELEASE_A_TRIGGERS), "v0.11.0 point must have exactly the Release A triggers");
+    assert(!(await listTables(pool)).includes("reservation"), "v0.11.0 point must not have Release B tables");
+    await insertSyntheticRows(pool);
+    const before = await rowCounts(pool);
+    const beforeLead = (await pool.query(`SELECT reference, name, normalized_email FROM lead`)).rows;
+
+    await runMigrations(url);
+    const after = await rowCounts(pool);
+    for (const [table, count] of Object.entries(before)) assert(after[table] === count, `row count of ${table} changed during the Release B upgrade`);
+    for (const table of RELEASE_B_TABLES) assert(after[table] === 0, `${table} must exist and start empty after the upgrade`);
+    assert(JSON.stringify((await pool.query(`SELECT reference, name, normalized_email FROM lead`)).rows) === JSON.stringify(beforeLead), "lead values changed during the Release B upgrade");
+    assert(JSON.stringify(await listTriggers(pool)) === JSON.stringify(EXPECTED_TRIGGERS), "triggers missing after the Release B upgrade");
+    assert((await sqlState(pool.query(`UPDATE audit_event SET action = 'tampered'`))) === "23000", "audit_event must stay append-only after the Release B upgrade");
+    assert(await hasReservationExclusion(pool), "reservation_active_exclusion missing after the Release B upgrade");
+    steps.push({ name: "upgrade v0.11.0 (0000+0001) to Release B with synthetic rows", status: "ok", detail: `rows preserved, ${RELEASE_B_TABLES.length} new tables empty, exclusion constraint and triggers present` });
+
+    // (d) Backup and restore.
     const restored = await withScratchDatabase(adminUrl, async (targetUrl, targetPool) => {
       if (!dumpAndRestore(url, targetUrl)) return null;
       const counts = await rowCounts(targetPool);
       const source = await rowCounts(pool);
       const triggers = await listTriggers(targetPool);
-      return { same: JSON.stringify(counts) === JSON.stringify(source), triggers };
+      return { same: JSON.stringify(counts) === JSON.stringify(source), triggers, exclusion: await hasReservationExclusion(targetPool) };
     });
     if (restored === null) {
       steps.push({ name: "backup and restore (pg_dump to pg_restore)", status: "NOT VERIFIED", detail: "pg_dump unavailable (not on PATH or in the embedded-postgres bin)" });
     } else {
       assert(restored.same, "row counts differ after restore");
       assert(JSON.stringify(restored.triggers) === JSON.stringify(EXPECTED_TRIGGERS), "triggers missing after restore");
-      steps.push({ name: "backup and restore (pg_dump to pg_restore)", status: "ok", detail: "row counts and triggers match" });
+      assert(restored.exclusion, "reservation_active_exclusion missing after restore");
+      steps.push({ name: "backup and restore (pg_dump to pg_restore)", status: "ok", detail: "row counts, triggers and exclusion constraint match" });
     }
   });
 
