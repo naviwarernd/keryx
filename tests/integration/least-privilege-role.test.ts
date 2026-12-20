@@ -124,6 +124,9 @@ describe("least-privilege runtime role", () => {
       rolePool.query(`INSERT INTO reservation (inventory_unit_id, quote_line_id, start_date, end_date, state, hold_expires_at) VALUES ($1, $2, '2031-05-01', '2031-05-08', 'HELD', now() + interval '1 day')`, [unitId, line]);
     await hold(f.quoteLineId);
     expect(await sqlState(hold(second))).toBe("23P01");
+    // B3: the unit guard trigger also fires for the restricted role.
+    expect(await sqlState(rolePool.query(`UPDATE inventory_unit SET sellable = false WHERE id = $1`, [unitId]))).toBe(INTEGRITY);
+    await rolePool.query(`UPDATE inventory_unit SET active_to = '2032-01-01' WHERE id = $1`, [unitId]);
     await rolePool.query(`INSERT INTO organization (display_name) VALUES ('SYNTHETIC role org')`);
     await rolePool.query(`UPDATE quote SET status = 'DRAFT' WHERE id = $1`, [f.quoteId]);
 
@@ -140,13 +143,14 @@ describe("least-privilege runtime role", () => {
     const ddl = [
       `ALTER TABLE reservation DROP CONSTRAINT reservation_active_exclusion`,
       `ALTER TABLE reservation DISABLE TRIGGER reservation_unit_guard`,
+      `DROP TRIGGER inventory_unit_guard ON inventory_unit`,
       `DROP TRIGGER quote_accepted_immutable ON quote`,
       `DROP TRIGGER report_published_immutable ON report`,
       `DROP FUNCTION keryx_reject_changes_except() CASCADE`,
     ];
     for (const statement of ddl) expect(await sqlState(rolePool.query(statement)), statement).toBe(PERMISSION_DENIED);
-    const enabled = (await database.pool.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname IN ('reservation_unit_guard','quote_accepted_immutable','report_published_immutable') AND tgenabled = 'O'`)).rows[0].n;
-    expect(enabled).toBe(3);
+    const enabled = (await database.pool.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname IN ('reservation_unit_guard','inventory_unit_guard','quote_accepted_immutable','report_published_immutable') AND tgenabled = 'O'`)).rows[0].n;
+    expect(enabled).toBe(4);
   });
 
   it("cannot reach the migration bookkeeping schema", async () => {

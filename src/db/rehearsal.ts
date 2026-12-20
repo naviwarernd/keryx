@@ -10,7 +10,7 @@ import { MIGRATIONS_FOLDER, runMigrations } from "./migrate";
  * Migration upgrade and backup/restore rehearsal against disposable databases. Used by
  * `pnpm db:rehearse` and tests/integration/migration-upgrade.test.ts. It never prints connection strings.
  * Release A has two migrations: 0000 (schema) and 0001 (append-only and immutability triggers); together they are
- * the v0.11.0 schema. Release B adds 0002 (tables) and 0003 (btree_gist, exclusion constraint, triggers). The
+ * the v0.11.0 schema. Release B adds 0002 (tables), 0003 (btree_gist, exclusion constraint, triggers) and 0004 (inventory unit guard trigger). The
  * rehearsal covers (a) a full apply to an empty database, (b) 0000 to the latest with synthetic rows, and
  * (c) the real v0.11.0 upgrade (0000+0001 to latest) with synthetic rows, followed by backup and restore.
  */
@@ -19,13 +19,14 @@ export type RehearsalStep = { name: string; status: "ok" | "NOT VERIFIED"; detai
 
 /** Release A triggers (migration 0001). The v0.11.0 schema is migrations 0000 + 0001. */
 export const RELEASE_A_TRIGGERS = ["audit_event_append_only", "audit_event_no_truncate", "lead_immutable_fields", "lead_note_append_only", "lead_note_no_truncate"];
-/** Release B triggers (migration 0003). */
+/** Release B triggers (migration 0003, plus inventory_unit_guard from 0004). */
 export const RELEASE_B_TRIGGERS = [
   "booking_immutable_fields",
   "booking_line_guard",
   "booking_line_immutable",
   "booking_requires_accepted_quote",
   "creative_version_immutable",
+  "inventory_unit_guard",
   "invoice_immutable",
   "invoice_void_final",
   "payment_record_immutable",

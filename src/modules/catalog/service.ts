@@ -231,7 +231,7 @@ export async function updatePlacement(db: Database, ctx: Ctx, id: string, input:
 
 const CURRENT = ["PENDING", "VERIFIED", "NOT_REQUIRED"] as const;
 
-async function loadRecords(executor: DbExecutor, siteId: string, placementId: string): Promise<ReadinessSnapshot[]> {
+export async function loadRecords(executor: DbExecutor, siteId: string, placementId: string): Promise<ReadinessSnapshot[]> {
   const rows = await executor
     .select({
       placementId: readinessRecord.placementId,
