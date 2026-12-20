@@ -28,3 +28,4 @@ npm-debug.log*
 .e2e-leads-db.json
 /.e2e-catalog-db.json
 /public/placements/e2e-*
+.e2e-production-info.json
