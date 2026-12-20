@@ -44,7 +44,6 @@ describe("queryPublicPlacements", () => {
     await placement(ready, "unpublished", { publishedAt: null });
     await placement(ready, "unverified", { verifiedAt: null });
     await placement(ready, "expired", { validUntil: past });
-    await placement(ready, "no-expiry", { validUntil: null });
     const draftSite = await site("DRAFT", null);
     await placement(draftSite, "site-draft");
     const pausedSite = await site("PAUSED");
@@ -56,5 +55,19 @@ describe("queryPublicPlacements", () => {
     expect(rows.map((r) => r.slug)).toEqual(["eligible"]);
     expect(Object.keys(rows[0]!).sort()).toEqual(["area", "city", "format", "id", "slug", "summary", "title"]);
     expect(JSON.stringify(rows)).not.toMatch(/PRIVATE/);
+  });
+
+  it("treats a null expiry summary as explicit no-expiry, but a lapsed verified record still hides it", async () => {
+    const ready = await site("READY");
+    await placement(ready, "no-expiry", { validUntil: null });
+    expect((await queryPublicPlacements(database.db, now)).map((r) => r.slug)).toContain("no-expiry");
+    const pl = (await database.pool.query<{ id: string }>(`SELECT id FROM placement WHERE public_slug = 'no-expiry'`)).rows[0]!.id;
+    const staffId = (await database.pool.query<{ id: string }>(`INSERT INTO "user" (id, name, email, email_verified) VALUES ('u_exp', 'S', 'exp@example.test', true) RETURNING id`)).rows[0]!.id;
+    await database.pool.query(`INSERT INTO staff (user_id, role) VALUES ($1, 'ADMIN')`, [staffId]);
+    await database.pool.query(
+      `INSERT INTO readiness_record (site_id, placement_id, requirement_type, status, verified_by, verified_at, valid_until) SELECT site_id, id, 'RIGHTS', 'VERIFIED', $1, $2, $3 FROM placement WHERE id = $4`,
+      [staffId, published, past, pl],
+    );
+    expect((await queryPublicPlacements(database.db, now)).map((r) => r.slug)).not.toContain("no-expiry");
   });
 });

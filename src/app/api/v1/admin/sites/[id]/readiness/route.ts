@@ -1,0 +1,19 @@
+import { adminRoute, jsonOk, readJson } from "@/modules/admin/http";
+import { revalidateCatalog } from "@/modules/catalog/revalidate";
+import { upsertReadiness } from "@/modules/catalog/service";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type Params = { params: Promise<{ id: string }> };
+
+export async function POST(request: Request, { params }: Params): Promise<Response> {
+  const { id } = await params;
+  return adminRoute(request, { mutating: true }, async ({ staff, db, requestId }) => {
+    const body = await readJson(request, requestId);
+    if (!body.ok) return body.response;
+    const result = await upsertReadiness(db, staff, id, body.value, requestId);
+    if (result.pausedPlacementIds.length > 0) revalidateCatalog();
+    return jsonOk(result, requestId);
+  });
+}
