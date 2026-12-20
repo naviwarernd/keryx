@@ -237,7 +237,8 @@ describe("publish gate fails closed", () => {
     expect(await slugsPublic()).toContain(p.publicSlug);
     const audit = (await database.db.select().from(auditEvent)).filter((a) => a.entityId === p.id && a.action === "PLACEMENT_PUBLISHED");
     expect(audit).toHaveLength(1);
-    expect(audit[0]!.metadata).toMatchObject({ reason: "Documents reviewed" });
+    expect(audit[0]!.metadata).toMatchObject({ reasonLength: "Documents reviewed".length });
+    expect(JSON.stringify(audit[0]!.metadata)).not.toContain("Documents reviewed");
     expect((await errOf(publish(p.id, live.version))).code).toBe("INVALID_TRANSITION");
   });
 
@@ -285,6 +286,38 @@ describe("public visibility", () => {
     const out = await svc.upsertReadiness(db(), ctx(), s.id, { requirementType: "SAFETY", status: "REVOKED", expectedVersion: rec!.version }, undefined, deps);
     expect(out.pausedPlacementIds).toEqual([p.id]);
     expect(await slugsPublic()).not.toContain(p.publicSlug);
+  });
+
+  it("treats a placement with only no-expiry approvals (null summary) as eligible", async () => {
+    const s = await svc.createSite(db(), ctx(), siteInput());
+    const p = await svc.createPlacement(db(), ctx(), s.id, wallInput());
+    for (const requirementType of REQUIRED_REQUIREMENTS) {
+      await svc.upsertReadiness(db(), ctx(), s.id, { requirementType, status: "VERIFIED", noExpiry: true }, undefined, deps);
+    }
+    const { placement: live } = await publish(p.id, p.version);
+    expect(live.readinessValidUntil).toBeNull();
+    expect(await slugsPublic(new Date("2099-01-01T00:00:00Z"))).toContain(p.publicSlug);
+  });
+
+  it("hides a placement when a site-level record lapses even if a placement-level override satisfied the gate", async () => {
+    const { p, s } = await ready();
+    await svc.upsertReadiness(db(), ctx(), s.id, { requirementType: "SAFETY", status: "VERIFIED", validUntil: "2035-12-31", placementId: p.id }, undefined, deps);
+    await publish(p.id, p.version);
+    expect(await slugsPublic(new Date("2031-06-01T00:00:00Z"))).not.toContain(p.publicSlug);
+    expect(await slugsPublic(new Date("2030-06-01T00:00:00Z"))).toContain(p.publicSlug);
+  });
+
+  it("pauses every live placement of a site when a site-level record is revoked", async () => {
+    const { p, s } = await ready();
+    const p2 = await svc.createPlacement(db(), ctx(), s.id, wallInput());
+    await publish(p.id, p.version);
+    await publish(p2.id, p2.version);
+    const [rec] = (await database.db.select().from(readinessRecord).where(eq(readinessRecord.siteId, s.id))).filter((r) => r.requirementType === "SAFETY" && r.placementId === null);
+    const out = await svc.upsertReadiness(db(), ctx(), s.id, { requirementType: "SAFETY", status: "REVOKED", expectedVersion: rec!.version }, undefined, deps);
+    expect([...out.pausedPlacementIds].sort()).toEqual([p.id, p2.id].sort());
+    const slugs = await slugsPublic();
+    expect(slugs).not.toContain(p.publicSlug);
+    expect(slugs).not.toContain(p2.publicSlug);
   });
 
   it("hides everything when the inventory flag is off and exposes no private fields", async () => {
@@ -371,6 +404,33 @@ describe("audit and concurrency", () => {
     const { p } = await ready();
     const results = await Promise.allSettled([publish(p.id, p.version), svc.updatePlacement(db(), ctx(), p.id, { expectedVersion: p.version, publicTitle: "Edited" }, undefined, deps)]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  });
+
+  it("withdraws price approval when the amount changes on an approved live placement", async () => {
+    const { p } = await ready({ pricePesewas: 250000, pricePublishApproved: true });
+    const { placement: live } = await publish(p.id, p.version);
+    const cur = await svc.getSettings(db(), ctx());
+    await svc.updateSettings(db(), ctx(), { expectedVersion: cur.version, allowPriceDisplay: true });
+    const price = async () => (await queryCatalogPage(database.db as never, NOW)).items.find((i) => i.slug === p.publicSlug)!.indicativePrice;
+    expect(await price()).toEqual({ pesewas: 250000, currency: "GHS" });
+    const edited = await svc.updatePlacement(db(), ctx(), p.id, { expectedVersion: live.version, pricePesewas: 900000 }, undefined, deps);
+    expect(edited.pricePublishApproved).toBe(false);
+    expect(await price()).toBeNull();
+    const reapproved = await svc.updatePlacement(db(), ctx(), p.id, { expectedVersion: edited.version, pricePesewas: 950000, pricePublishApproved: true }, undefined, deps);
+    expect(reapproved.pricePublishApproved).toBe(true);
+    expect(await price()).toEqual({ pesewas: 950000, currency: "GHS" });
+    const same = await svc.updatePlacement(db(), ctx(), p.id, { expectedVersion: reapproved.version, publicSummary: "SYNTHETIC text" }, undefined, deps);
+    expect(same.pricePublishApproved).toBe(true);
+  });
+
+  it("serializes concurrent readiness upserts on the same record", async () => {
+    const { s } = await ready();
+    const [rec] = (await database.db.select().from(readinessRecord).where(eq(readinessRecord.siteId, s.id))).filter((r) => r.requirementType === "SAFETY");
+    const input = { requirementType: "SAFETY", status: "VERIFIED", validUntil: "2031-12-31", expectedVersion: rec!.version };
+    const results = await Promise.allSettled([svc.upsertReadiness(db(), ctx(), s.id, input, undefined, deps), svc.upsertReadiness(db(), ctx(), s.id, input, undefined, deps)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const loser = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect((loser.reason as AdminError).status).toBe(409);
   });
 
   it("refuses an edit that would leave a live placement incomplete", async () => {

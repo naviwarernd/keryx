@@ -212,6 +212,9 @@ export async function updatePlacement(db: Database, ctx: Ctx, id: string, input:
         if (!merged.photoAssetRef || !photoOk) missing.push({ code: "photo", message: "A live placement needs a valid photo" });
         if (missing.length) throw new AdminError("PUBLISH_BLOCKED", "This placement is live and the change would leave it incomplete.", Object.fromEntries(missing.map((m) => [m.code, m.message])));
       }
+      // The approval covers one amount. Changing the amount withdraws it unless this same request re-approves.
+      const priceChanged = changes.pricePesewas !== undefined && changes.pricePesewas !== current.pricePesewas;
+      if (priceChanged && changes.pricePublishApproved !== true) changes.pricePublishApproved = false;
       const [updated] = await tx
         .update(placement)
         .set({ ...changes, version: sql`${placement.version} + 1`, updatedAt: sql`now()` })
@@ -395,7 +398,7 @@ export async function publishPlacement(db: Database, ctx: Ctx, id: string, input
       .where(and(eq(placement.id, id), eq(placement.version, parsed.data.expectedVersion)))
       .returning();
     if (!updated) throw new AdminError("VERSION_CONFLICT", STALE);
-    await recordAuditEvent(tx, { actorType: "USER", actorId: ctx.userId, entityType: "placement", entityId: id, action: "PLACEMENT_PUBLISHED", metadata: { reason: parsed.data.reason, fromState: p.state, version: updated.version, hasExpiry: result.validUntil !== null }, requestId });
+    await recordAuditEvent(tx, { actorType: "USER", actorId: ctx.userId, entityType: "placement", entityId: id, action: "PLACEMENT_PUBLISHED", metadata: { reasonLength: parsed.data.reason.length, fromState: p.state, version: updated.version, hasExpiry: result.validUntil !== null }, requestId });
     return { placement: updated, siteId: s.id };
   });
 }
@@ -422,7 +425,7 @@ export async function unpublishPlacement(db: Database, ctx: Ctx, id: string, inp
       .where(and(eq(placement.id, id), eq(placement.version, expectedVersion)))
       .returning();
     if (!updated) throw new AdminError("VERSION_CONFLICT", STALE);
-    await recordAuditEvent(tx, { actorType: "USER", actorId: ctx.userId, entityType: "placement", entityId: id, action: AUDIT_ACTION[action], metadata: { reason, fromState: p.state, toState: to, version: updated.version }, requestId });
+    await recordAuditEvent(tx, { actorType: "USER", actorId: ctx.userId, entityType: "placement", entityId: id, action: AUDIT_ACTION[action], metadata: { reasonLength: reason.length, fromState: p.state, toState: to, version: updated.version }, requestId });
     return { placement: updated, siteId: s.id };
   });
 }
