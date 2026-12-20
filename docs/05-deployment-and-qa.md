@@ -106,6 +106,8 @@ Client components (`"use client"`): `SiteHeader` (mobile menu), `LeadForm`, `Tur
 
 ## Preview readiness (Task 11, repository side)
 
+Founder steps are in `docs/preview-runbook.md`; the evidence log is `docs/release-a-verification.md`.
+
 Nothing here deploys anything. These are the repository controls the founder relies on when creating the preview and production environments.
 
 ### Environment templates

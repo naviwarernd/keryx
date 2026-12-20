@@ -43,3 +43,13 @@ Record exceptions, dates, and next review. This spec is proposed technical imple
 - [ ] After deploy, submit one real test lead and confirm both the owner email and the acknowledgement arrive. The Resend integration was only tested with a mocked HTTP layer (ADR 0003).
 - [ ] Check `/admin` Notifications counters and `/admin/outbox` after the test lead: it should show Sent, and the "pending over 30 minutes" alert should be absent. Retry anything Failed from the lead page or the outbox page.
 - [ ] Optional: set `CRON_SECRET` and schedule `GET /api/cron/outbox` (see `docs/04-security-and-operations.md`).
+
+## Preview deployment (Task 11)
+Repository-side readiness is done (v0.11.0). The deployment itself is a founder step. Follow `docs/preview-runbook.md`; evidence and gaps are in `docs/release-a-verification.md`.
+- [ ] Create the private Vercel project with Deployment Protection on Preview.
+- [ ] Create a separate Neon preview project with migrator and least-privilege app roles.
+- [ ] Set Preview variables (EMAIL_MODE=log, APP_ENV=preview, flags false) and a separate Google OAuth client.
+- [ ] Run `pnpm db:migrate`, `pnpm db:seed:preview` and `pnpm admin:bootstrap` against the preview database.
+- [ ] Run the smoke tests, noindex checks and acceptance checklist in the runbook.
+- [ ] Rehearse backup and restore with the provider (not verified in the repository tests).
+- [ ] Confirm the first CI run passes (the workflow has never executed).

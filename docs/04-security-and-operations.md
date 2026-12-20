@@ -100,7 +100,15 @@ The lead form contains one hidden text input named `fld_q7` (id `f-trap`) inside
 
 ### Better Auth rate limiting
 
-Better Auth 1.7.31 rate limits `/api/auth/*` by IP, on by default only in production, with in-memory storage unless `rateLimit.storage` is `database` (needs a `rateLimit` table) or `secondary-storage` (needs a store with `increment`, such as Redis). Release A has neither: the table list is fixed by the migration contract and there is no cache service. So the default in-memory limiter applies per server instance and is not shared across serverless instances. The only unauthenticated auth endpoints start a Google sign-in redirect (no passwords, no email sending), so abuse cost is low. Mitigation: add a Vercel Firewall rate-limit rule on `/api/auth/*` (founder checklist). Revisit with a database-backed limiter when a later task changes the schema. Admin mutation endpoints are staff-only and protected by session, origin check and optimistic versions; per-staff 429 limiting is deferred to Task 11.
+Better Auth 1.7.31 rate limits `/api/auth/*` by IP, on by default only in production, with in-memory storage unless `rateLimit.storage` is `database` (needs a `rateLimit` table) or `secondary-storage` (needs a store with `increment`, such as Redis). Release A has neither: the table list is fixed by the migration contract and there is no cache service. So the default in-memory limiter applies per server instance and is not shared across serverless instances. The only unauthenticated auth endpoints start a Google sign-in redirect (no passwords, no email sending), so abuse cost is low. Mitigation: add a Vercel Firewall rate-limit rule on `/api/auth/*` (founder checklist). Revisit with a database-backed limiter when a later task changes the schema. Admin mutation endpoints are staff-only and protected by session, origin check and optimistic versions; per-staff 429 limiting was added in Task 11 (see Admin rate limiting below).
+
+### Least-privilege production database role (Task 11)
+
+Run the app as a role with `SELECT`, `INSERT`, `UPDATE`, `DELETE` on the application tables and nothing else: no `TRIGGER`, no `TRUNCATE`, no ownership, no DDL, not a superuser. Run migrations as a separate owner role through `DATABASE_MIGRATION_URL`. Then a compromised or buggy app process cannot drop or disable the append-only triggers on `audit_event` and `lead_note`, cannot truncate tables, and cannot change the schema. The GRANT statements are in `docs/05-deployment-and-qa.md` (Least-privilege runtime role) and `docs/preview-runbook.md`. `tests/integration/least-privilege-role.test.ts` verifies this against a real local PostgreSQL. It has not been verified on Neon, which is a founder step.
+
+### Admin rate limiting (Task 11)
+
+The shared admin route wrapper (`src/modules/admin/http.ts`, `rate-limit.ts`) limits each staff user to 120 mutations per minute (POST, PATCH, PUT, DELETE) and 10 lead exports per minute. Counters use the `rate_limit_window` table keyed by an HMAC of the staff user id with `RATE_LIMIT_HMAC_SECRET`; purposes are `admin_mutation` and `admin_export`. A limited request gets 429, `Retry-After` and the `RATE_LIMITED` error envelope. When `RATE_LIMIT_HMAC_SECRET` is unset (local development only) limiting is skipped. Limits are per staff user and do not cross users (integration tested).
 
 ### CSV export cap
 
