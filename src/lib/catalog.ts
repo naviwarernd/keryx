@@ -1,6 +1,6 @@
 import "server-only";
 import { and, eq, gt, isNotNull } from "drizzle-orm";
-import { getDb, type Database } from "@/db/client";
+import { getDb, type DbExecutor } from "@/db/client";
 import { placement, site } from "@/db/schema";
 import { isPublicInventoryEnabled } from "@/lib/env";
 
@@ -22,8 +22,19 @@ export type CatalogDeps = {
   load?: (now: Date) => Promise<PublicPlacement[]>;
 };
 
+const eligibility = (now: Date) =>
+  and(
+    eq(placement.state, "READY"),
+    eq(site.state, "READY"),
+    isNotNull(placement.publishedAt),
+    isNotNull(site.publishedAt),
+    isNotNull(placement.readinessVerifiedAt),
+    // Expired approval is excluded at query time, never by cache invalidation.
+    gt(placement.readinessValidUntil, now),
+  );
+
 /** Eligibility query. Exported for integration tests against a real database. */
-export async function queryPublicPlacements(db: Database, now: Date): Promise<PublicPlacement[]> {
+export async function queryPublicPlacements(db: DbExecutor, now: Date): Promise<PublicPlacement[]> {
   const rows = await db
     .select({
       slug: placement.publicSlug,
@@ -35,18 +46,26 @@ export async function queryPublicPlacements(db: Database, now: Date): Promise<Pu
     })
     .from(placement)
     .innerJoin(site, eq(placement.siteId, site.id))
-    .where(
-      and(
-        eq(placement.state, "READY"),
-        eq(site.state, "READY"),
-        isNotNull(placement.publishedAt),
-        isNotNull(site.publishedAt),
-        isNotNull(placement.readinessVerifiedAt),
-        // Expired approval is excluded at query time, never by cache invalidation.
-        gt(placement.readinessValidUntil, now),
-      ),
-    );
+    .where(eligibility(now));
   return rows;
+}
+
+/**
+ * Re-validates a placement id against the same public gate as the catalog. Returns the public area
+ * when still eligible, or null when it is unknown, unpublished or its approval has expired.
+ */
+export async function findPublicPlacementById(
+  db: DbExecutor,
+  id: string,
+  now: Date,
+): Promise<{ id: string; area: string; format: "WALL" | "SCREEN" } | null> {
+  const rows = await db
+    .select({ id: placement.id, area: site.area, format: placement.format })
+    .from(placement)
+    .innerJoin(site, eq(placement.siteId, site.id))
+    .where(and(eq(placement.id, id), eligibility(now)))
+    .limit(1);
+  return rows[0] ?? null;
 }
 
 const loadFromDatabase = (now: Date) => queryPublicPlacements(getDb(), now);

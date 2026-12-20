@@ -6,6 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Lead honeypot: a non-string or over-500-character value is no longer coerced to "absent". Any present non-empty value is treated as spam (generic 422, nothing stored). Regression tests added.
+
+### Changed
+- Rate limiting buckets IPv6 sources by their /64 prefix so one subscriber cannot rotate addresses to avoid the limit.
+
+### Notes
+- Deployment assumption: `x-vercel-forwarded-for` and `x-real-ip` are trusted without a config gate. This is safe only on Vercel, which overwrites them. On any other host a client can rotate them and bypass the rate limit, so deploy on Vercel only or strip both headers at the proxy.
+- Rate limit counts every request that reaches it, including 422 validation failures and idempotent replays (5 per 15 minutes). The Task 5 form should expect 429 after repeated corrections.
+- For Task 5: Turnstile tokens are single use and are consumed before the database write. After any non-201 response (422 stale placement, 503 database error, 429) the form must reset the Turnstile widget and obtain a fresh token before retrying, keeping the same Idempotency-Key.
+
+## [0.4.0] - 2026-12-20
+
+Task 4: lead intake service (Release A). No public form UI yet (Task 5) and no email sending (Task 9).
+
+### Added
+- `POST /api/v1/leads` Route Handler (Node runtime, POST only, no anonymous lead retrieval) delegating to `src/modules/leads/{schema,types,service,repo}.ts`.
+- Validated ADVERTISER and HOST payloads per docs/02: name 2-100, email or E.164 phone, organisation 2-120, interest, area or verified `placementId`, paired dates with exclusive end after start, brief up to 1500, separate marketing opt-in defaulting to false, privacy acknowledgement and accepted version (`v1`), host type, venue category and optional authority. Email is lowercased, phones normalized to E.164 (a Ghana national number such as `024...` becomes `+233...`), control characters rejected, invalid UTM values dropped.
+- Status codes: 201 created, 400 malformed JSON, 403 untrusted origin, 409 same Idempotency-Key with a different payload, 413 body over 16384 bytes (16 KiB), 422 field errors, 429 with `Retry-After`, 503 when `ENABLE_PUBLIC_LEADS` is not exactly `true`, dependencies are unavailable, Turnstile is unreachable (fails closed) or the database fails.
+- Idempotency: keyed HMAC digest of the normalized payload (captcha token and honeypot excluded). Replays return the stored status and body without re-verifying Turnstile. A unique `(scope, key)` claim inside the transaction means concurrent same-key requests produce exactly one lead and one outbox row.
+- One database transaction writes the lead, outbox row (`LEAD_CREATED`, references only), audit event (type and request id only) and idempotency response. No network call happens inside it. References are random `KX-XXXXXXXX` with collision retry.
+- DB rate limiting: atomic upsert on `rate_limit_window` keyed by an HMAC (`RATE_LIMIT_HMAC_SECRET`) of the trusted source, 5 per 15 minutes and 20 per day. No raw IP is stored.
+- Turnstile server verification (`src/lib/turnstile.ts`); the offline test adapter is used only for Cloudflare dummy secrets and is refused in production.
+- `findPublicPlacementById` in `src/lib/catalog.ts` re-checks a placement against the same public gate; stale locations return an actionable `placementId` field error.
+- Redacted structured logger with request IDs (`src/lib/logger.ts`), minimal `enqueueOutbox` and `recordAuditEvent` helpers, and the `DbExecutor` type.
+- Unit tests and real-PostgreSQL integration tests: replay, 409, concurrent same-key, invalid, honeypot, Turnstile failure, rate limits, stale placement, database outage, transaction rollback and PII absence from logs and rows.
+
+### Decisions
+- Trusted-proxy assumption: the client source is read only from `x-vercel-forwarded-for` or `x-real-ip`, which Vercel overwrites at the edge. `x-forwarded-for` is never trusted. Off Vercel without such a header, all requests share one `unknown` bucket (stricter, not bypassable).
+- Origin must be present and match `APP_URL` or `NEXT_PUBLIC_SITE_URL`.
+- A honeypot hit returns a generic 422 and stores nothing.
+- `Idempotency-Key` is required (8 to 128 characters of letters, digits and `- _ : .`) and kept 24 hours.
+- A concurrent duplicate may spend a second Turnstile token before it loses the idempotency claim; a real single-use token could then make that duplicate fail with 422 instead of replaying.
+- Rejected (429) requests increment the 15 minute window only. No migration was needed. `budget_range` bands stay provisional.
+
 ## [0.3.0] - 2026-12-20
 
 Task 3: public foundation (Release A).

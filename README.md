@@ -50,6 +50,9 @@ Schema lives in `src/db/schema/`, reviewed SQL migrations in `drizzle/` (committ
 - `pnpm db:seed` loads synthetic data using `DATABASE_URL`. It refuses unless `APP_ENV=development` exactly (production, preview, test and unset are all refused). Data is idempotent, example.test addresses, `SYNTHETIC` names, all drafts, no prices, nothing published.
 - The app pool (`src/db/client.ts`) is created lazily from `DATABASE_URL`, so `pnpm build` needs no database.
 
+### Lead intake API
+`POST /api/v1/leads` (JSON, at most 16384 bytes, `Idempotency-Key` header, same-origin `Origin`) is off unless `ENABLE_PUBLIC_LEADS=true`, which also needs `DATABASE_URL`, `TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` and `RATE_LIMIT_HMAC_SECRET`. The rate limit trusts only `x-vercel-forwarded-for` / `x-real-ip` (set by Vercel's edge); `x-forwarded-for` is ignored. Deploy on Vercel only (or strip both headers at your proxy), because off Vercel a client could rotate them to bypass the limit. IPv6 sources are bucketed by /64. See the 0.4.0 changelog entry for status codes.
+
 ### Integration tests
 `pnpm test:integration` runs against a real PostgreSQL, creates a fresh empty database per test file, and applies the committed migrations with the real migrator. It never mocks or substitutes the database.
 
