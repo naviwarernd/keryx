@@ -2,6 +2,9 @@ import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 3100;
 const baseURL = `http://127.0.0.1:${PORT}`;
+// Second app: leads enabled, own build and own disposable PostgreSQL (scripts/e2e-leads-server.ts).
+const LEADS_PORT = Number(process.env.E2E_LEADS_PORT ?? 3101);
+const leadsBaseURL = `http://127.0.0.1:${LEADS_PORT}`;
 
 // Optional: use an already installed Chromium (for example in a sandbox that cannot download browsers).
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined;
@@ -15,11 +18,18 @@ export default defineConfig({
   use: { baseURL, trace: "retain-on-failure" },
   projects: [
     {
+      // Flags off, no database: the disabled-mode suite.
       name: "chromium",
+      testIgnore: "**/leads/**",
       use: { ...devices["Desktop Chrome"], launchOptions: { executablePath } },
     },
+    {
+      name: "chromium-leads",
+      testMatch: "**/leads/**/*.spec.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: leadsBaseURL, launchOptions: { executablePath } },
+    },
   ],
-  webServer: {
+  webServer: [{
     // Production build served with a non-production APP_ENV so noindex is asserted, and with all flags off.
     command: `pnpm build && pnpm start --port ${PORT} --hostname 127.0.0.1`,
     url: baseURL,
@@ -34,4 +44,14 @@ export default defineConfig({
       NEXT_PUBLIC_WHATSAPP_NUMBER: "",
     },
   },
+  {
+    command: "pnpm exec tsx scripts/e2e-leads-server.ts",
+    url: leadsBaseURL,
+    timeout: 360_000,
+    // A leftover server would point at a database this run cannot read, so never reuse it.
+    reuseExistingServer: false,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
+    stdout: "pipe",
+    stderr: "pipe",
+  }],
 });

@@ -13,14 +13,18 @@ import {
 import { staff } from "./identity";
 import { placement } from "./catalog";
 
-export const LEAD_TYPES = ["ADVERTISER", "HOST"] as const;
-export const LEAD_STATES = ["NEW", "CONTACTED", "QUALIFIED", "WON", "LOST", "INVALID", "DUPLICATE"] as const;
-export const CHANNELS = ["EMAIL", "PHONE", "WHATSAPP"] as const;
-export const PRODUCT_INTERESTS = ["WALL", "SCREEN", "BOTH", "UNSURE"] as const;
-/** Provisional GHS bands, no prices implied. Task 4 may refine before the form ships. */
-export const BUDGET_RANGES = ["UNSURE", "UNDER_1000", "FROM_1000_TO_3000", "FROM_3000_TO_10000", "OVER_10000"] as const;
-export const HOST_TYPES = ["WALL_OWNER", "DISPLAY_HOST", "BOTH"] as const;
-export const AUTHORITY_CLAIMS = ["YES", "NO", "UNSURE"] as const;
+import {
+  AUTHORITY_CLAIMS,
+  BUDGET_RANGES,
+  CHANNELS,
+  HOST_TYPES,
+  LEAD_STATES,
+  LEAD_TYPES,
+  PRODUCT_INTERESTS,
+} from "../../modules/leads/constants";
+
+// Re-exported so existing imports keep working. The values live in a client-safe module.
+export { AUTHORITY_CLAIMS, BUDGET_RANGES, CHANNELS, HOST_TYPES, LEAD_STATES, LEAD_TYPES, PRODUCT_INTERESTS };
 
 const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 

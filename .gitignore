@@ -22,3 +22,5 @@ npm-debug.log*
 /test-results/
 /playwright-report/
 /blob-report/
+.next-*/
+.e2e-leads-db.json

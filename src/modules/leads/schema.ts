@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BUDGET_RANGES, CHANNELS, AUTHORITY_CLAIMS, HOST_TYPES, PRODUCT_INTERESTS } from "@/db/schema/leads";
+import { BUDGET_RANGES, CHANNELS, AUTHORITY_CLAIMS, HOST_TYPES, PRODUCT_INTERESTS } from "./constants";
 import { ACCEPTED_PRIVACY_VERSIONS, type FieldErrors } from "./types";
 
 // C0 and C1 control characters, including NUL, newline and tab.

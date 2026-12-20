@@ -130,3 +130,8 @@ export function getAppEnv(): AppEnv {
 export function isPublicInventoryEnabled(source: Record<string, string | undefined> = process.env): boolean {
   return flag.parse(source.ENABLE_PUBLIC_INVENTORY) === true;
 }
+
+/** Shared flag accessor for public lead capture: true only for the literal "true". */
+export function isPublicLeadsEnabled(source: Record<string, string | undefined> = process.env): boolean {
+  return flag.parse(source.ENABLE_PUBLIC_LEADS) === true;
+}
