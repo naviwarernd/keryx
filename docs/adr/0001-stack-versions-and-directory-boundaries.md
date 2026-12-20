@@ -34,8 +34,8 @@ TypeScript 7.1.2 was tried first. `tsc --noEmit` and `next build` passed, but `p
 ### Node 22 target
 `engines.node` is `22.x`, `.nvmrc` is `22`, and `@types/node` is the 22 line. The sandbox runs Node 24.24.0. `engine-strict` is not set, so pnpm only warns locally. Vitest 5 supports both 22.12+ and 24. Task 1 checks ran on Node 24 only, so run CI on Node 22.
 
-### Deferred packages
-Drizzle ORM and drizzle-kit, Better Auth, pg and Playwright are not installed in Task 1. Latest versions seen: drizzle-orm 0.45.4, drizzle-kit 0.31.11, better-auth 1.7.31, pg 8.23.1, @playwright/test 1.66.1. Check their peer ranges against the pinned TypeScript, Next and Node versions when the tasks that need them start. Next 16.5.3 lists `@playwright/test ^1.51.1` as an optional peer, which is compatible.
+### Deferred packages (Task 1 state)
+Drizzle ORM and drizzle-kit, Better Auth, pg and Playwright were not installed in Task 1. Drizzle and pg were installed in Task 2, see below. Latest versions seen: drizzle-orm 0.45.4, drizzle-kit 0.31.11, better-auth 1.7.31, pg 8.23.1, @playwright/test 1.66.1. Check their peer ranges against the pinned TypeScript, Next and Node versions when the tasks that need them start. Next 16.5.3 lists `@playwright/test ^1.51.1` as an optional peer, which is compatible.
 
 ## Directory boundaries
 Follows `.kiro/steering/structure.md`. Only directories with real content are created.
@@ -43,8 +43,8 @@ Follows `.kiro/steering/structure.md`. Only directories with real content are cr
 - `src/components`: shared accessible UI (created when first needed).
 - `src/modules/<capability>`: domain code per capability (identity, leads, catalog, content, notifications, audit in Release A). Each owns its tables and operations. Modules do not import another module's repository internals. Release B modules are not created until approved.
 - `src/lib`: cross-cutting wiring. Now: `env.ts` (server-only), `public-env.ts` (client-safe), `adapters.ts`.
-- `src/db`, `drizzle/`: added in Task 2.
-- `tests/e2e`, `tests/integration`: added with the first test of each kind. Unit tests are colocated as `*.test.ts`.
+- `src/db`: Drizzle schema split by capability (`schema/`), lazy server-only pooled client, `migrate.ts`. `drizzle/`: generated and custom SQL migrations plus `meta`, committed. `scripts/`: `seed.ts` and other tsx-run scripts. Added in Task 2.
+- `tests/integration`: real PostgreSQL tests, harness and runner (`run.ts`), excluded from `pnpm test`. `tests/e2e`: added with the first e2e test. Unit tests are colocated as `*.test.ts`.
 - `public/brand`, `public/icons`, `docs`, `.kiro`: provided assets and specs, unchanged.
 
 ## Environment and flag policy
@@ -55,3 +55,31 @@ Follows `.kiro/steering/structure.md`. Only directories with real content are cr
 - `ENABLE_PUBLIC_LEADS=true` requires `DATABASE_URL`, both Turnstile keys, a 32+ character `RATE_LIMIT_HMAC_SECRET` that differs from `BETTER_AUTH_SECRET`, and Resend settings when `EMAIL_MODE=resend`.
 - Validation errors name variables and rules, never values.
 - `src/lib/public-env.ts` reads only `NEXT_PUBLIC_*` variables. A test asserts it never names a server secret.
+
+## Task 2 additions: database (v0.2.0)
+Status: accepted. Versions are pinned exactly.
+
+| Package | Version | Note |
+|---|---|---|
+| drizzle-orm | 0.45.4 | |
+| drizzle-kit | 0.31.11 | dev |
+| pg / @types/pg | 8.23.1 / 8.23.1 | node-postgres pool |
+| tsx | 4.23.16 | dev, runs TypeScript scripts (package is CJS, Node 22 cannot strip types reliably) |
+| embedded-postgres | 18.7.0-beta.19 | dev, test-only, bundles PostgreSQL 18.7 |
+
+### Peer check
+better-auth 1.7.31 peers (drizzle-orm ^0.45.2, drizzle-kit >=0.31.4, next ^16, pg ^8) are compatible with the installed versions. Better Auth is not installed yet. Its schema was generated with `@better-auth/cli` 1.4.21 in a scratch directory (only change: `timestamptz`). Task 6 must recheck against its pinned better-auth version.
+
+### embedded-postgres beta label
+`embedded-postgres` is published only with a `-beta` tag, which conflicts with the no-prerelease rule from Task 1. It is used only by the integration test runner, never imported by app code, and its install script is allowed through `pnpm-workspace.yaml` `allowBuilds`. **It needs owner approval.** If rejected, remove it and run integration tests with `TEST_DATABASE_URL` only.
+
+### Decisions
+- Enums are `text` with `CHECK`. `budget_range` bands are provisional.
+- `readiness_record`: partial unique index on current rows (PENDING, VERIFIED, NOT_REQUIRED); REVOKED and EXPIRED are history.
+- Append-only and immutability rules are enforced by database triggers, and tests fail if a trigger is removed.
+- Seed runs only when `APP_ENV` is exactly `development`. Preview is refused.
+- Root sandboxes cannot run PostgreSQL; `tests/integration/run.ts` re-executes under `unshare`.
+- CI (Task 11) should use Node 22 and a PostgreSQL service container with `TEST_DATABASE_URL`. Integration tests have been run only with embedded PostgreSQL on Node 24; the `TEST_DATABASE_URL` path and Node 22 are unverified.
+
+### Connection policy
+`DATABASE_URL` is the pooled application URL (small pool, `src/db/client.ts`). `DATABASE_MIGRATION_URL` is a direct, migration-only URL used by `drizzle.config.ts` and the migrate script. Neither is browser exposed or printed.

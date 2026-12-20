@@ -40,6 +40,21 @@ cp .env.example .env.local   # no secrets are needed to build or run the placeho
 pnpm dev
 ```
 
-Scripts that exist: `dev`, `build`, `start`, `lint`, `typecheck`, `test` (Vitest unit tests).
+Scripts that exist: `dev`, `build`, `start`, `lint`, `typecheck`, `test` (Vitest unit tests), `db:generate`, `db:migrate`, `db:seed`, `test:integration`.
 
-Not built yet: database and migrations, auth, lead forms, admin, notifications, integration and Playwright tests. The only page is a pre-launch placeholder, and the site is `noindex` unless `APP_ENV=production`. Stack versions and directory boundaries are recorded in `docs/adr/0001-stack-versions-and-directory-boundaries.md`.
+### Database
+Schema lives in `src/db/schema/`, reviewed SQL migrations in `drizzle/` (committed, including `drizzle/meta`). Triggers for append-only tables and lead immutability are in a hand-written custom migration.
+
+- `pnpm db:generate` creates a migration after a schema change (needs no database). It must produce no diff when the schema and migrations are in sync.
+- `pnpm db:migrate` applies migrations using `DATABASE_MIGRATION_URL` only (direct, migration-only role).
+- `pnpm db:seed` loads synthetic data using `DATABASE_URL`. It refuses unless `APP_ENV=development` exactly (production, preview, test and unset are all refused). Data is idempotent, example.test addresses, `SYNTHETIC` names, all drafts, no prices, nothing published.
+- The app pool (`src/db/client.ts`) is created lazily from `DATABASE_URL`, so `pnpm build` needs no database.
+
+### Integration tests
+`pnpm test:integration` runs against a real PostgreSQL, creates a fresh empty database per test file, and applies the committed migrations with the real migrator. It never mocks or substitutes the database.
+
+- With `TEST_DATABASE_URL` set (role needs `CREATEDB`), that server is used. This is the CI path. In GitHub Actions, add a `postgres` service container and set `TEST_DATABASE_URL=postgres://postgres:<ci-only-password>@localhost:5432/postgres`. A workflow file is not part of this task (Task 11).
+- Without it, a throwaway embedded PostgreSQL 18 (`embedded-postgres`, a test-only devDependency) starts in a temp directory and is deleted afterwards. **This package is published only with a `-beta` tag and needs owner approval before it stays; it is never imported by app code.**
+- PostgreSQL refuses to run as root. When the runner is root (some containers), `tests/integration/run.ts` re-executes itself via `unshare -U --map-user=1000 --map-group=1001` with a temporary `HOME`. Set `KERYX_TEST_UID` and `KERYX_TEST_GID` if those ids do not exist. `unshare` must be available.
+
+Not built yet: auth, lead forms, admin, notifications, integration and Playwright tests. The only page is a pre-launch placeholder, and the site is `noindex` unless `APP_ENV=production`. Stack versions and directory boundaries are recorded in `docs/adr/0001-stack-versions-and-directory-boundaries.md`.
