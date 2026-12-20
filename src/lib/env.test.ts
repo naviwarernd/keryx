@@ -15,6 +15,8 @@ const productionBase = {
   EMAIL_MODE: "resend",
 };
 
+const emailReady = { RESEND_API_KEY: "key", EMAIL_FROM: "a@example.test", LEAD_NOTIFICATION_TO: "b@example.test" };
+
 const leadsReady = {
   ENABLE_PUBLIC_LEADS: "true",
   DATABASE_URL: "postgres://user:pass@db.example.test/app",
@@ -71,7 +73,12 @@ describe("env defaults fail closed", () => {
 
 describe("production rules", () => {
   it("accepts a complete production configuration", () => {
-    expect(parseEnv(productionBase).APP_ENV).toBe("production");
+    expect(parseEnv({ ...productionBase, ...emailReady }).APP_ENV).toBe("production");
+  });
+
+  it("fails closed when resend mode lacks its settings in production", () => {
+    expect(() => parseEnv(productionBase)).toThrow(/RESEND_API_KEY.*EMAIL_FROM.*LEAD_NOTIFICATION_TO/s);
+    expect(() => parseEnv({ ...productionBase, ...emailReady, EMAIL_FROM: "" })).toThrow(/EMAIL_FROM/);
   });
 
   it("rejects log email mode", () => {

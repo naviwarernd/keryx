@@ -58,6 +58,11 @@ const envSchema = z
       if (!env.APP_URL.startsWith("https://")) fail("APP_URL", "must be https in production");
       if (!env.NEXT_PUBLIC_SITE_URL.startsWith("https://")) fail("NEXT_PUBLIC_SITE_URL", "must be https in production");
       if (env.EMAIL_MODE === "log") fail("EMAIL_MODE", "log mode is not allowed in production");
+      if (env.EMAIL_MODE === "resend") {
+        for (const name of ["RESEND_API_KEY", "EMAIL_FROM", "LEAD_NOTIFICATION_TO"] as const) {
+          if (!env[name]) fail(name, "required when EMAIL_MODE=resend in production");
+        }
+      }
       if (
         (env.TURNSTILE_SECRET_KEY && TURNSTILE_TEST_KEY.test(env.TURNSTILE_SECRET_KEY)) ||
         (env.NEXT_PUBLIC_TURNSTILE_SITE_KEY && TURNSTILE_TEST_KEY.test(env.NEXT_PUBLIC_TURNSTILE_SITE_KEY))

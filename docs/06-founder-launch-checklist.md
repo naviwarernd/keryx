@@ -35,3 +35,9 @@ No placeholder facts are approved merely because the developer generated them. D
 ## Decision log / approval template
 Date | Decision | Owner | Evidence/Link | Status (proposed/approved/blocked)
 Record exceptions, dates, and next review. This spec is proposed technical implementation; no supplier contracts, payments, registrations or deployments have yet been performed.
+
+## Email delivery (Task 9, worker core)
+- [ ] Verify the sending domain in Resend and publish the SPF and DKIM records it gives you. Not done by the code.
+- [ ] Create a Resend API key and set `RESEND_API_KEY` in Vercel environment variables only (never in the repo or logs).
+- [ ] Set `EMAIL_MODE=resend`, `EMAIL_FROM` (an address on the verified domain) and `LEAD_NOTIFICATION_TO` (the owner mailbox). Production refuses to start without all three, and refuses `EMAIL_MODE=log`.
+- [ ] After deploy, submit one real test lead and confirm both the owner email and the acknowledgement arrive. The Resend integration was only tested with a mocked HTTP layer (ADR 0003).
