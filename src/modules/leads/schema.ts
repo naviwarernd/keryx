@@ -132,8 +132,9 @@ const common = {
   marketingOptIn: marketingFlag,
   utm,
   captchaToken: z.string({ error: "Complete the spam check" }).min(1, "Complete the spam check").max(2048, "Spam check token is invalid"),
-  // Bots fill hidden fields. Real users never see it.
-  honeypot: z.string().max(500).optional().catch(undefined),
+  // Bots fill hidden fields. Real users never see it. Accept any shape so a malformed value is
+  // still seen by the service and treated as a hit (never coerced away).
+  honeypot: z.unknown().optional(),
 };
 
 const advertiser = z.object({

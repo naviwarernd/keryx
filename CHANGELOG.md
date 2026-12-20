@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Lead honeypot: a non-string or over-500-character value is no longer coerced to "absent". Any present non-empty value is treated as spam (generic 422, nothing stored). Regression tests added.
+
+### Changed
+- Rate limiting buckets IPv6 sources by their /64 prefix so one subscriber cannot rotate addresses to avoid the limit.
+
+### Notes
+- Deployment assumption: `x-vercel-forwarded-for` and `x-real-ip` are trusted without a config gate. This is safe only on Vercel, which overwrites them. On any other host a client can rotate them and bypass the rate limit, so deploy on Vercel only or strip both headers at the proxy.
+- Rate limit counts every request that reaches it, including 422 validation failures and idempotent replays (5 per 15 minutes). The Task 5 form should expect 429 after repeated corrections.
+- For Task 5: Turnstile tokens are single use and are consumed before the database write. After any non-201 response (422 stale placement, 503 database error, 429) the form must reset the Turnstile widget and obtain a fresh token before retrying, keeping the same Idempotency-Key.
+
 ## [0.4.0] - 2026-12-20
 
 Task 4: lead intake service (Release A). No public form UI yet (Task 5) and no email sending (Task 9).

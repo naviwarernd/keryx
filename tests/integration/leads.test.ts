@@ -191,6 +191,16 @@ describe("POST /api/v1/leads service against PostgreSQL", () => {
     expect(await count("lead")).toBe(before);
   });
 
+  it("treats non-string and overlong honeypot values as spam", async () => {
+    const before = await count("lead");
+    for (const honeypot of [42, { a: 1 }, ["x"], true, "x".repeat(501)]) {
+      const res = await createLead(req(advertiser({ honeypot })), deps());
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).not.toMatch(/honeypot/i);
+    }
+    expect(await count("lead")).toBe(before);
+  });
+
   it("rejects a failed Turnstile check with 422 and a failing provider with 503 (fail closed)", async () => {
     const before = await count("lead");
     const rejected = await createLead(req(advertiser()), deps({ verifyTurnstile: async () => false }));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseEnv, type Env } from "@/lib/env";
-import { canonicalJson, createLead, generateReference, isTrustedOrigin, payloadDigest, readBodyLimited, type LeadDeps } from "./service";
+import { canonicalJson, createLead, isHoneypotHit, generateReference, isTrustedOrigin, payloadDigest, readBodyLimited, type LeadDeps } from "./service";
 import { parseLeadPayload } from "./schema";
 import { MAX_BODY_BYTES } from "./types";
 
@@ -119,5 +119,18 @@ describe("helpers", () => {
       seen.add(ref);
     }
     expect(seen.size).toBe(200);
+  });
+});
+
+describe("honeypot", () => {
+  it("keeps odd values through parsing and flags them as spam", () => {
+    for (const honeypot of [42, { a: 1 }, ["x"], true, "x".repeat(501), "bot"]) {
+      const r = parseLeadPayload({ ...payload, honeypot });
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(isHoneypotHit(r.data.honeypot)).toBe(true);
+    }
+  });
+  it("allows absent, null and empty values", () => {
+    for (const honeypot of [undefined, null, ""]) expect(isHoneypotHit(honeypot)).toBe(false);
   });
 });

@@ -64,6 +64,12 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
+/** Any present value other than an empty string is spam: non-strings and overlong strings count. */
+export function isHoneypotHit(value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return false;
+  return true;
+}
+
 /** Keyed digest of the normalized payload. Captcha token and honeypot are excluded (volatile). */
 export function payloadDigest(payload: LeadPayload, secret: string): string {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -208,7 +214,7 @@ export async function createLead(request: Request, deps: LeadDeps = {}): Promise
     return fail(422, "VALIDATION_ERROR", "Review the fields", fields);
   }
   const payload = parsed.data;
-  if (payload.honeypot) {
+  if (isHoneypotHit(payload.honeypot)) {
     log("warn", "leads.honeypot");
     return fail(422, "VALIDATION_ERROR", "Review the fields", {});
   }
