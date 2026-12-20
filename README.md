@@ -108,7 +108,7 @@ Staff can see status on each lead, in the leads list, on the overview (with a pe
 Version 0.11.0. Repository-side preview readiness (Task 11) is done. **Deploying the preview is pending the founder**; nothing has been deployed and no real accounts or credentials were used. Task 11 stays unchecked in `.kiro/specs/keryx-lead-launch/tasks.md`, and Task 12 and Release B have not started.
 
 - Founder steps: `docs/preview-runbook.md` (Vercel, Neon roles, env table, seeding, admin bootstrap, smoke tests, noindex, rollback, backup rehearsal).
-- Evidence: `docs/release-a-verification.md`. Last run: lint and typecheck pass, 295 unit tests, 195 integration tests, build succeeds, 129 Playwright tests passed with 34 skipped screenshot specs, no known production vulnerabilities, secret scan clean.
+- Evidence: `docs/release-a-verification.md`. Last run: lint and typecheck pass, 295 unit tests, 195 integration tests (8 consecutive clean runs), build succeeds, 129 Playwright tests passed with 34 skipped screenshot specs, no known production vulnerabilities, secret scan clean.
 - Not verified: the CI workflow (never run), backup and restore (`pg_dump` unavailable here), real Vercel, Neon, Resend, Google sign-in and live Turnstile.
 - Behaviour to know: `/api/health` reports the database only. A production build with a bad environment (for example `EMAIL_MODE=log`) still boots and serves static pages, while the lead API and `/api/health` return 503. Smoke-test the lead API after every deploy.
 

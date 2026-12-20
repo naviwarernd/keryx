@@ -18,7 +18,7 @@ Date: 2026-12-20 (sandbox clock). Branch `task-11-preview-readiness`. Every resu
 | `pnpm lint` | pass (exit 0) |
 | `pnpm typecheck` | pass (exit 0) |
 | `pnpm test` | 29 files, 295 tests passed |
-| `pnpm test:integration` | 17 files, 195 tests passed |
+| `pnpm test:integration` | 17 files, 195 tests passed, exit 0, on 8 consecutive runs after the fix. Before the fix, 4 of 6 runs exited 1 with an unhandled `57P01` pg pool error from `migration-upgrade.test.ts` (all tests still passed). Cause: no `error` listener on scratch-database pools, which receive 57P01 when `DROP DATABASE ... WITH (FORCE)` runs. |
 | `pnpm build` | succeeds |
 | `PLAYWRIGHT_CHROMIUM_EXECUTABLE=<headless shell> pnpm test:e2e` | 129 passed, 34 skipped (screenshot specs that run only with `SCREENSHOTS=1`), 0 failed. Includes the `chromium-production` project and the fail-closed spec. |
 | `pnpm security:audit` | no known vulnerabilities (production dependencies) |
@@ -28,7 +28,8 @@ Date: 2026-12-20 (sandbox clock). Branch `task-11-preview-readiness`. Every resu
 
 ## What was NOT verified
 
-- **CI.** `.github/workflows/ci.yml` parses as YAML (checked with Ruby) but has never run. Actions are pinned by major tag (`checkout@v4`, `setup-node@v4`, `upload-artifact@v4`) because exact commit SHAs could not be checked offline. The `postgres:17` image tag is also unchecked.
+- **Node 22.** All local results ran on Node 24.24.0 (engines warning). CI and `.nvmrc` target Node 22.
+- **CI.** `.github/workflows/ci.yml` parses as YAML (checked with Ruby) but has never run. Actions are pinned by major tag (`checkout@v4`, `setup-node@v4`, `upload-artifact@v4`) because exact commit SHAs could not be checked offline. The `postgres:17` image tag is also unchecked. On the first CI run, check that a preinstalled `pg_dump` is not older than the `postgres:17` service: `findPgTool` would pick it up and the rehearsal would fail. If so, install `postgresql-client-17` in the workflow.
 - **Backup and restore.** `pg_dump` and `pg_restore` are not on PATH and not in the embedded-postgres package (it ships only `initdb`, `pg_ctl` and `postgres`). The dump and restore code path in `scripts/rehearse-migrations.ts` has never executed. Rehearse it with the provider's point-in-time restore (see `docs/preview-runbook.md`, section 11).
 - **Real Vercel and Neon.** No project, deployment, database role or Deployment Protection exists. The least-privilege role is proven on local PostgreSQL only.
 - **Resend.** Email was only tested against a mocked HTTP layer and the log adapter. Preview rejects `EMAIL_MODE=resend` by design.

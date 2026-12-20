@@ -7,6 +7,7 @@ export const MIGRATIONS_FOLDER = "./drizzle";
 /** Applies committed migrations. Uses a single connection; idempotent when already applied. */
 export async function runMigrations(connectionString: string, migrationsFolder = MIGRATIONS_FOLDER): Promise<void> {
   const pool = new Pool({ connectionString, max: 1 });
+  pool.on("error", () => undefined);
   try {
     await migrate(drizzle(pool), { migrationsFolder });
   } finally {

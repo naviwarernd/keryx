@@ -24,6 +24,7 @@ Task 11: preview readiness, repository side (Release A). Deployment is pending t
 - `APP_ENV=preview` now rejects `EMAIL_MODE=resend` (previews never send live email).
 
 ### Known gaps
+- Fixed an unhandled pg `57P01` error that made `pnpm test:integration` exit 1 on about 2 of 3 runs: scratch-database and migration pools now have error listeners. 8 consecutive runs pass.
 - Backup and restore is not verified (`pg_dump` and `pg_restore` are unavailable here). CI, Neon, Vercel, Resend, Google and live Turnstile were not exercised.
 - `APP_ENV=production` with `EMAIL_MODE=log` still boots (lazy env parsing); `/api/health` and the lead API return 503.
 

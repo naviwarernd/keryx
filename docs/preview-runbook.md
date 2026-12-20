@@ -53,7 +53,7 @@ Set these in Vercel, scope Preview. Names come from `.env.preview.example` (name
 | `ENABLE_PUBLIC_LEADS` | `false` | Turn on only for a deliberate synthetic test, see below. |
 | `ENABLE_PILOT_PORTAL` | `false` | Always false in Release A. |
 | `TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Cloudflare **test** keys | Only needed when leads are on. Never production keys. |
-| `RATE_LIMIT_HMAC_SECRET` | 32+ random characters | Needed for leads and for admin rate limits (unset skips admin limits). |
+| `RATE_LIMIT_HMAC_SECRET` | 32+ random characters | Needed for leads and for admin rate limits (unset skips admin limits; **go-live checklist: set it in production even while leads are off**). |
 | `CRON_SECRET` | unset | Leave unset so `/api/cron/outbox` answers 404. |
 | `NEXT_PUBLIC_WHATSAPP_NUMBER`, `NEXT_PUBLIC_CONTACT_EMAIL` | unset | Only confirmed real values may ever be shown. |
 | `BLOB_*` | unset | Release B only. |

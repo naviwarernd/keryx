@@ -35,15 +35,23 @@ export function withDatabaseName(url: string, name: string): string {
   return parsed.toString();
 }
 
+/**
+ * Idle clients can receive 57P01 when the scratch database is force-dropped. Without a listener the pool
+ * re-emits that as an unhandled error (which also serializes the client, including its password).
+ */
+function ignorePoolError(): void {}
+
 /** Creates an empty scratch database on the admin connection, runs `fn`, and always drops it. */
 export async function withScratchDatabase<T>(adminUrl: string, fn: (url: string, pool: Pool) => Promise<T>): Promise<T> {
   const name = `keryx_rehearse_${randomBytes(6).toString("hex")}`;
   const admin = new Pool({ connectionString: adminUrl, max: 1 });
+  admin.on("error", ignorePoolError);
   let pool: Pool | undefined;
   try {
     await admin.query(`CREATE DATABASE ${name}`);
     const url = withDatabaseName(adminUrl, name);
     pool = new Pool({ connectionString: url, max: 2 });
+    pool.on("error", ignorePoolError);
     return await fn(url, pool);
   } finally {
     await pool?.end().catch(() => undefined);
