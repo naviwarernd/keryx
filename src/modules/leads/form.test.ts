@@ -104,6 +104,9 @@ describe("resolvePreselection", () => {
   it("uses an eligible placement and its format", () => {
     expect(resolvePreselection({ placement: "osu-wall", format: "screen" }, placements, true)).toEqual({ placementId: "p1", interest: "WALL" });
   });
+  it("accepts a placement id as well as a slug", () => {
+    expect(resolvePreselection({ placement: "P1" }, placements, true)).toEqual({ placementId: "p1", interest: "WALL" });
+  });
   it("ignores unknown placement and invalid format", () => {
     expect(resolvePreselection({ placement: "nope", format: "billboard" }, placements, true)).toEqual({});
   });

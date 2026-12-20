@@ -117,7 +117,7 @@ export function resolvePreselection(
   if (format && (PRODUCT_INTERESTS as readonly string[]).includes(format)) out.interest = format;
   const slug = readParam(params, "placement")?.trim();
   if (inventoryEnabled && slug) {
-    const found = placements.find((p) => p.slug === slug);
+    const found = placements.find((p) => p.slug === slug || p.id === slug.toLowerCase());
     if (found) {
       out.placementId = found.id;
       out.interest = found.format;

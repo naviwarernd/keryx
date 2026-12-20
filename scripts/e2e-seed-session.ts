@@ -16,7 +16,7 @@ type Kind = "staff" | "non-staff" | "unverified" | "inactive";
 async function main(): Promise<void> {
   const kind = process.argv[2] as Kind;
   if (!["staff", "non-staff", "unverified", "inactive"].includes(kind)) throw new Error("kind must be staff, non-staff, unverified or inactive");
-  const info = JSON.parse(readFileSync(".e2e-leads-db.json", "utf8")) as { databaseUrl: string; authSecret: string };
+  const info = JSON.parse(readFileSync(process.env.E2E_DB_INFO_FILE ?? ".e2e-leads-db.json", "utf8")) as { databaseUrl: string; authSecret: string };
   const pool = new Pool({ connectionString: info.databaseUrl, max: 1 });
   try {
     const db = drizzle(pool, { schema });

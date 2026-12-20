@@ -5,6 +5,9 @@ const baseURL = `http://127.0.0.1:${PORT}`;
 // Second app: leads enabled, own build and own disposable PostgreSQL (scripts/e2e-leads-server.ts).
 const LEADS_PORT = Number(process.env.E2E_LEADS_PORT ?? 3101);
 const leadsBaseURL = `http://127.0.0.1:${LEADS_PORT}`;
+// Third app: public inventory enabled, own build and own disposable PostgreSQL (scripts/e2e-catalog-server.ts).
+const CATALOG_PORT = Number(process.env.E2E_CATALOG_PORT ?? 3102);
+const catalogBaseURL = `http://127.0.0.1:${CATALOG_PORT}`;
 
 // Optional: use an already installed Chromium (for example in a sandbox that cannot download browsers).
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined;
@@ -20,7 +23,7 @@ export default defineConfig({
     {
       // Flags off, no database: the disabled-mode suite.
       name: "chromium",
-      testIgnore: "**/leads/**",
+      testIgnore: ["**/leads/**", "**/catalog/**"],
       use: { ...devices["Desktop Chrome"], launchOptions: { executablePath } },
     },
     {
@@ -35,6 +38,18 @@ export default defineConfig({
       testIgnore: "**/leads/empty/**",
       dependencies: ["chromium-leads-empty"],
       use: { ...devices["Desktop Chrome"], baseURL: leadsBaseURL, launchOptions: { executablePath } },
+    },
+    {
+      // Runs first, while the catalog database has no sites, to prove the honest empty states.
+      name: "chromium-catalog-empty",
+      testMatch: "**/catalog/empty/*.spec.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: catalogBaseURL, launchOptions: { executablePath } },
+    },
+    {
+      name: "chromium-catalog",
+      testMatch: "**/catalog/*.spec.ts",
+      dependencies: ["chromium-catalog-empty"],
+      use: { ...devices["Desktop Chrome"], baseURL: catalogBaseURL, launchOptions: { executablePath } },
     },
   ],
   webServer: [{
@@ -57,6 +72,15 @@ export default defineConfig({
     url: leadsBaseURL,
     timeout: 360_000,
     // A leftover server would point at a database this run cannot read, so never reuse it.
+    reuseExistingServer: false,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
+    stdout: "pipe",
+    stderr: "pipe",
+  },
+  {
+    command: "pnpm exec tsx scripts/e2e-catalog-server.ts",
+    url: catalogBaseURL,
+    timeout: 360_000,
     reuseExistingServer: false,
     gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
     stdout: "pipe",

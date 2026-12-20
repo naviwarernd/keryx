@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
+Task 8: catalog manager (Release A).
+
+### Added
+- Catalog services and admin API for sites, placements, readiness records and public settings, with optimistic concurrency, audit events and a publish gate (all six readiness requirements verified and unexpired or explicitly not required with a reason, specs, photo file present).
+- Admin UI: `/admin/locations` list, new site, site editor with readiness checklist, publish preview, publish, unpublish, pause and archive with required reasons, photo, specs and price fields; `/admin/settings`.
+- Public catalog: filtered `/locations` (format, area, cursor), `/locations/[slug]` detail with specs, photo and approved price only, `GET /api/v1/placements`. Stale links 404 once a placement is unpublished or its readiness expires. Everything is hidden when `ENABLE_PUBLIC_INVENTORY` is not `true`.
+- Playwright gate: third app and database (`scripts/e2e-catalog-server.ts`), projects `chromium-catalog-empty` and `chromium-catalog`, covering the empty state, create and publish, unpublish 404, expiry, flag off, axe, and no overflow at 320, 360, 768 and 1440 px.
+- Synthetic screenshots `docs/screenshots/catalog-*.png`.
+
+### Changed
+- `scripts/e2e-leads-server.ts` and `scripts/e2e-seed-session.ts` accept env overrides so the catalog server can reuse them.
+
+### Known limits
+- No locations are published by default; seed data stays draft.
+
 ## [0.7.0] - 2026-12-20
 
 Task 7: lead inbox and admin (Release A).

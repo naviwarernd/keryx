@@ -1,4 +1,4 @@
-export type AdminErrorCode = "FORBIDDEN" | "NOT_FOUND" | "VERSION_CONFLICT" | "INVALID_TRANSITION" | "VALIDATION_ERROR" | "NOT_RETRYABLE";
+export type AdminErrorCode = "FORBIDDEN" | "NOT_FOUND" | "VERSION_CONFLICT" | "INVALID_TRANSITION" | "VALIDATION_ERROR" | "NOT_RETRYABLE" | "PUBLISH_BLOCKED";
 
 const STATUS: Record<AdminErrorCode, number> = {
   FORBIDDEN: 403,
@@ -7,6 +7,7 @@ const STATUS: Record<AdminErrorCode, number> = {
   INVALID_TRANSITION: 422,
   VALIDATION_ERROR: 422,
   NOT_RETRYABLE: 409,
+  PUBLISH_BLOCKED: 409,
 };
 
 /** Typed, client-safe failure from an admin service. Messages never carry data or SQL. */
