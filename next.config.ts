@@ -1,20 +1,12 @@
 import type { NextConfig } from "next";
+import { buildHeaderRules } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
-  // The end-to-end suite builds a second, leads-enabled copy (NEXT_PUBLIC_* values are inlined at build time).
-  // Private pages must never be stored by a browser or shared cache.
+  // Security headers, CSP and no-store rules live in src/lib/security-headers.ts (unit tested).
   async headers() {
-    const privateHeaders = [{ key: "Cache-Control", value: "private, no-store" }];
-    // Outside production every response also carries noindex (fails closed: only APP_ENV=production indexes).
-    const nonProduction = process.env.APP_ENV !== "production" ? [{ source: "/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] }] : [];
-    return [
-      ...nonProduction,
-      { source: "/admin", headers: privateHeaders },
-      { source: "/admin/:path*", headers: privateHeaders },
-      { source: "/login", headers: privateHeaders },
-    ];
+    return buildHeaderRules({ appEnv: process.env.APP_ENV, development: process.env.NODE_ENV === "development" });
   },
   distDir: process.env.NEXT_DIST_DIR || ".next",
 };
