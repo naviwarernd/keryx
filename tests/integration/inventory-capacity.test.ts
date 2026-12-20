@@ -231,6 +231,19 @@ describe("increase and decrease", () => {
     expect((await errOf(inv.updateUnit(db(), ctx(), u.id, { expectedVersion: u.version + 1, operationalState: "PAUSED" }, undefined, idep))).code).toBe("VERSION_CONFLICT");
   });
 
+  it("conflicts a second capacity save made from the same loaded version", async () => {
+    const f = await eligible("SCREEN");
+    const v = await version(f.placementId);
+    const save = (n: number) => inv.setCapacity(db(), ctx(), f.placementId, { expectedVersion: v, paidCount: n, hostCount: 0, ...OPEN }, undefined, idep);
+    await save(2);
+    expect(await version(f.placementId)).toBe(v + 1);
+    expect((await errOf(save(3))).code).toBe("VERSION_CONFLICT");
+    expect(await keys(f.placementId)).toEqual(["PAID-01", "PAID-02"]);
+    // A no-op save changes nothing, so it does not bump the version.
+    await screen(f.placementId, 2, 0);
+    expect(await version(f.placementId)).toBe(v + 1);
+  });
+
   it("updates one unit's state and window and bumps its version", async () => {
     const f = await eligible("WALL");
     await wall(f.placementId);
@@ -324,6 +337,34 @@ describe("refusals with active reservations", () => {
     await database.pool.query(`UPDATE inventory_unit SET sellable=false, operational_state='PAUSED' WHERE id=$1`, [u.id]);
   });
 
+  it("the trigger refuses PAUSED to RETIRED while an active reservation exists", async () => {
+    const f = await eligible("SCREEN");
+    await screen(f.placementId, 1, 0);
+    const u = await unitRow(f.placementId, "PAID-01");
+    await hold(f.placementId, "PAID-01", "2031-03-01", "2031-03-08");
+    // Reach "already PAUSED with an active reservation" by bypassing triggers on one session (test setup only).
+    const c = await database.pool.connect();
+    try {
+      await c.query(`SET session_replication_role = replica`);
+      await c.query(`UPDATE inventory_unit SET operational_state='PAUSED' WHERE id=$1`, [u.id]);
+      await c.query(`SET session_replication_role = DEFAULT`);
+    } finally {
+      c.release();
+    }
+    await expectPgError(database.pool.query(`UPDATE inventory_unit SET operational_state='RETIRED' WHERE id=$1`, [u.id]), PG.integrity);
+    expect(await unitRow(f.placementId, "PAID-01")).toMatchObject({ operational_state: "PAUSED" });
+  });
+
+  it("a HELD reservation whose hold lapsed but is not yet swept still blocks changes", async () => {
+    const f = await eligible("SCREEN");
+    await screen(f.placementId, 1, 0);
+    const id = await hold(f.placementId, "PAID-01", "2031-03-01", "2031-03-08");
+    await database.pool.query(`UPDATE reservation SET hold_expires_at = now() - interval '1 day' WHERE id=$1`, [id]);
+    const u = await unitRow(f.placementId, "PAID-01");
+    expect((await errOf(inv.updateUnit(db(), ctx(), u.id, { expectedVersion: u.version, operationalState: "PAUSED" }, undefined, idep))).code).toBe("RESERVATION_CONFLICT");
+    await expectPgError(database.pool.query(`UPDATE inventory_unit SET sellable=false WHERE id=$1`, [u.id]), PG.integrity);
+  });
+
   it("the trigger waits for an in-flight reservation and then refuses (row lock race)", async () => {
     const f = await eligible("SCREEN");
     await screen(f.placementId, 1, 0);
@@ -363,18 +404,49 @@ describe("refusals with active reservations", () => {
 });
 
 describe("concurrency", () => {
-  it("serializes concurrent set-capacity calls without duplicate unit keys", async () => {
+  it("lets exactly one of several saves from the same version win", async () => {
     const f = await eligible("SCREEN");
     const v = await version(f.placementId);
     const run = (n: number) => inv.setCapacity(db(), ctx(), f.placementId, { expectedVersion: v, paidCount: n, hostCount: 1, ...OPEN }, undefined, idep);
     const results = await Promise.allSettled([run(3), run(5), run(3), run(2), run(5), run(4)]);
-    expect(results.every((r) => r.status === "fulfilled")).toBe(true);
+    expect(results.filter((r) => r.status === "fulfilled").length).toBe(1);
+    for (const r of results) if (r.status === "rejected") expect((r.reason as AdminError).code).toBe("VERSION_CONFLICT");
+    expect(await version(f.placementId)).toBe(v + 1);
+  });
+
+  it("serializes concurrent set-capacity calls that retry on conflict, without duplicate unit keys", async () => {
+    const f = await eligible("SCREEN");
+    const run = async (n: number) => {
+      for (;;) {
+        try {
+          return await inv.setCapacity(db(), ctx(), f.placementId, { expectedVersion: await version(f.placementId), paidCount: n, hostCount: 1, ...OPEN }, undefined, idep);
+        } catch (e) {
+          if ((e as AdminError).code !== "VERSION_CONFLICT") throw e;
+        }
+      }
+    };
+    await Promise.all([run(3), run(5), run(3), run(2), run(5), run(4)]);
     const rows = (await database.pool.query<{ unit_key: string; n: number }>(`SELECT unit_key, count(*)::int AS n FROM inventory_unit WHERE placement_id=$1 GROUP BY unit_key`, [f.placementId])).rows;
     expect(rows.every((r) => r.n === 1)).toBe(true);
-    const keyList = rows.map((r) => r.unit_key).sort();
-    expect(new Set(keyList).size).toBe(keyList.length);
     const active = (await database.pool.query(`SELECT unit_key FROM inventory_unit WHERE placement_id=$1 AND operational_state='ACTIVE' AND sellable`, [f.placementId])).rowCount;
     expect([2, 3, 4, 5]).toContain(active);
+  });
+
+  it("updateUnit racing setCapacity on the same unit neither deadlocks nor corrupts state", async () => {
+    for (let i = 0; i < 5; i++) {
+      const f = await eligible("SCREEN");
+      await screen(f.placementId, 3, 0);
+      const u = await unitRow(f.placementId, "PAID-03");
+      const v = await version(f.placementId);
+      const results = await Promise.allSettled([
+        inv.updateUnit(db(), ctx(), u.id, { expectedVersion: u.version, operationalState: "PAUSED" }, undefined, idep),
+        inv.setCapacity(db(), ctx(), f.placementId, { expectedVersion: v, paidCount: 2, hostCount: 0, ...OPEN }, undefined, idep),
+      ]);
+      for (const r of results) if (r.status === "rejected") expect(["VERSION_CONFLICT"]).toContain((r.reason as AdminError).code);
+      const after = await unitRow(f.placementId, "PAID-03");
+      expect(["PAUSED", "RETIRED"]).toContain(after.operational_state);
+      expect(await keys(f.placementId)).toEqual(["PAID-01", "PAID-02", "PAID-03"]);
+    }
   });
 });
 

@@ -23,6 +23,11 @@ export async function lockPlacement(tx: DbExecutor, id: string) {
   return row ?? null;
 }
 
+/** Marks the placement as changed so stale capacity and catalog editor pages conflict. Caller holds the row lock. */
+export async function bumpPlacementVersion(tx: DbExecutor, id: string) {
+  await tx.update(placement).set({ version: sql`${placement.version} + 1`, updatedAt: sql`now()` }).where(eq(placement.id, id));
+}
+
 export async function findPlacement(executor: DbExecutor, id: string) {
   const [row] = await executor.select().from(placement).where(eq(placement.id, id)).limit(1);
   return row ?? null;

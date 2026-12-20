@@ -3,13 +3,15 @@
 -- The capacity editor refuses these changes in its own transaction first; this trigger is the database backstop for any other writer.
 --
 -- Refused when a HELD or COMMITTED reservation that is not wholly in the past (end_date after today, UTC date = Africa/Accra date)
--- would no longer be served: the unit stops being sellable, leaves the ACTIVE state, or its active window no longer covers the dates.
+-- would no longer be served: the unit stops being sellable, leaves the ACTIVE state (including PAUSED to RETIRED), or its active window
+-- no longer covers the dates. A HELD reservation whose hold has lapsed but has not been swept to EXPIRED still counts as active (fails closed).
 -- Widening a window, making a unit sellable or active, and any change while no such reservation exists are allowed.
 CREATE FUNCTION keryx_inventory_unit_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF (OLD.sellable AND NOT NEW.sellable)
     OR (OLD.operational_state = 'ACTIVE' AND NEW.operational_state <> 'ACTIVE')
+    OR (NEW.operational_state = 'RETIRED' AND OLD.operational_state <> 'RETIRED')
     OR NEW.active_from IS DISTINCT FROM OLD.active_from
     OR NEW.active_to IS DISTINCT FROM OLD.active_to THEN
     -- Wait for any reservation writer that holds this row FOR SHARE (see keryx_reservation_unit_guard), then look.

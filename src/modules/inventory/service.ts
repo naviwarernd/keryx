@@ -141,6 +141,8 @@ export async function setCapacity(db: Database, ctx: Ctx, placementId: string, i
       }
       await repo.insertUnits(tx, plan.create.map((u) => ({ placementId, unitKey: u.unitKey, sellable: u.sellable, activeFrom: window.from, activeTo: window.to })));
 
+      await repo.bumpPlacementVersion(tx, placementId);
+
       await recordAuditEvent(tx, {
         actorType: "USER",
         actorId: ctx.userId,
