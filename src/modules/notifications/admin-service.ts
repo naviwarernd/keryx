@@ -54,7 +54,12 @@ export async function listOutbox(
   };
 }
 
-/** Re-queues a FAILED or stuck PENDING item. Never sends: delivery belongs to the notifications worker. */
+/**
+ * Re-queues a FAILED or stuck PENDING item whose lease is absent or expired. A live lease is never
+ * cleared, so a retry cannot race a worker that is mid-send. attempt_count is reset to 0 so a manually
+ * retried dead letter gets a full retry budget again (the provider idempotency key stays the same,
+ * so a repeat send is still deduplicated). Never sends: delivery belongs to the notifications worker.
+ */
 export async function retryOutbox(db: Database, ctx: Ctx, id: string, requestId?: string, now: Date = new Date()) {
   await assertActiveAdmin(db, ctx);
   if (!isUuid(id)) throw new AdminError("NOT_FOUND", "Notification not found.");
@@ -63,12 +68,13 @@ export async function retryOutbox(db: Database, ctx: Ctx, id: string, requestId?
     const [row] = await tx.select().from(outbox).where(eq(outbox.id, id)).for("update").limit(1);
     if (!row) throw new AdminError("NOT_FOUND", "Notification not found.");
     const stuck = row.state === "PENDING" && row.nextAttemptAt.getTime() <= now.getTime() - STUCK_PENDING_MS;
-    if (row.state !== "FAILED" && !stuck) {
+    const leaseLive = row.leaseUntil !== null && row.leaseUntil.getTime() > now.getTime();
+    if ((row.state !== "FAILED" && !stuck) || leaseLive) {
       throw new AdminError("NOT_RETRYABLE", "Only failed or stuck notifications can be retried.");
     }
     const [updated] = await tx
       .update(outbox)
-      .set({ state: "PENDING", nextAttemptAt: now, leaseUntil: null, updatedAt: now })
+      .set({ state: "PENDING", nextAttemptAt: now, leaseUntil: null, attemptCount: 0, updatedAt: now })
       .where(and(eq(outbox.id, id), eq(outbox.state, row.state)))
       .returning({ id: outbox.id, state: outbox.state, nextAttemptAt: outbox.nextAttemptAt });
     if (!updated) throw new AdminError("NOT_RETRYABLE", "Only failed or stuck notifications can be retried.");
@@ -83,4 +89,11 @@ export async function retryOutbox(db: Database, ctx: Ctx, id: string, requestId?
     });
     return updated;
   });
+}
+
+/** Resource (lead) id of an outbox row, or null when it does not exist. Used to scope a retry to the page it came from. */
+export async function outboxResourceId(db: Database, id: string): Promise<string | null> {
+  if (!isUuid(id)) return null;
+  const [row] = await db.select({ resourceId: outbox.resourceId }).from(outbox).where(eq(outbox.id, id)).limit(1);
+  return row?.resourceId ?? null;
 }

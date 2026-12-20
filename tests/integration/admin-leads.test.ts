@@ -383,14 +383,18 @@ describe("csv export", () => {
     const text = await r.text();
     expect(text).toContain(`"'=HYPERLINK(""http://x"",""${m}"")"`);
     expect(text).toContain("'@SUM(1)");
-    expect(text).toContain("'+233201234567");
+    expect(text).toContain(",+233201234567,");
+    expect(text).not.toContain("'+233201234567");
     expect(text).toContain("'-1+1");
     expect(text).toContain("'+evil@example.test");
     expect(text).toContain(`"Comma, ""Quote"" ${m}"`);
     expect(text).not.toContain("private brief text");
     expect(text).not.toMatch(/ip_address|token|secret/i);
     for (const line of text.split("\r\n").slice(1, -1)) {
-      for (const cell of line.split(",")) expect(cell.replace(/^"/, "")).not.toMatch(/^[=+\-@\t\r]/);
+      for (const cell of line.split(",")) {
+        const bare = cell.replace(/^"/, "");
+        if (!/^\+[0-9]{8,15}$/.test(bare)) expect(bare).not.toMatch(/^[=+\-@\t\r]/);
+      }
     }
     const events = await database.db.select().from(auditEvent).where(eq(auditEvent.action, "LEADS_EXPORTED"));
     expect(events.length).toBe(auditBefore + 1);

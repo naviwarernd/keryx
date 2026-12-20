@@ -80,12 +80,12 @@ describe("outbox list and retry", () => {
   });
 
   it("re-queues FAILED items to PENDING with an audit event and does not send", async () => {
-    const id = await insertOutbox("FAILED", { attempts: 3, lease: true });
+    const id = await insertOutbox("FAILED", { attempts: 3 });
     const r = await call(retryRoute.POST, "POST", `/api/v1/admin/outbox/${id}/retry`, { cookie: admin.cookie }, id);
     expect(r.status).toBe(200);
     noStore(r);
     const after = await row(id);
-    expect(after).toMatchObject({ state: "PENDING", lease_until: null, attempt_count: 3, provider_message_id: null });
+    expect(after).toMatchObject({ state: "PENDING", lease_until: null, attempt_count: 0, provider_message_id: null });
     expect(Date.now() - new Date(after.next_attempt_at).getTime()).toBeLessThan(10_000);
     const events = await database.db.select().from(auditEvent).where(eq(auditEvent.entityId, id));
     expect(events).toHaveLength(1);

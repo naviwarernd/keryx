@@ -87,11 +87,20 @@ describe("POST /api/v1/leads service against PostgreSQL", () => {
     expect(rows[0].consent_ack_at).not.toBeNull();
 
     const ob = (await database.pool.query(`select * from outbox where resource_id = $1`, [rows[0].id])).rows;
-    expect(ob).toHaveLength(1);
-    expect(ob[0]).toMatchObject({ kind: "LEAD_CREATED", recipient_type: "STAFF", state: "PENDING", event_key: `lead.created:${rows[0].id}` });
+    expect(ob).toHaveLength(2);
+    expect(ob.find((o) => o.kind === "LEAD_CREATED")).toMatchObject({ recipient_type: "STAFF", state: "PENDING", event_key: `lead.created:${rows[0].id}` });
+    expect(ob.find((o) => o.kind === "LEAD_ACK")).toMatchObject({ recipient_type: "REQUESTER", state: "PENDING", event_key: `lead.ack:${rows[0].id}` });
     const audit = (await database.pool.query(`select * from audit_event where entity_id = $1`, [rows[0].id])).rows;
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({ action: "lead.created", actor_type: "SYSTEM", request_id: body.requestId });
+  });
+
+  it("enqueues no acknowledgement when the lead has no email", async () => {
+    const res = await createLead(req(advertiser({ email: undefined, phone: "+233200000001", organization: "SYNTHETIC Phone Only" })), deps());
+    expect(res.status).toBe(201);
+    const id = (await database.pool.query(`select id from lead where organization = 'SYNTHETIC Phone Only'`)).rows[0].id;
+    const kinds = (await database.pool.query(`select kind from outbox where resource_id = $1`, [id])).rows.map((r) => r.kind);
+    expect(kinds).toEqual(["LEAD_CREATED"]);
   });
 
   it("stores marketing opt-in as unset by default", async () => {
@@ -132,7 +141,7 @@ describe("POST /api/v1/leads service against PostgreSQL", () => {
     expect(res.body).toMatchObject({ error: { code: "IDEMPOTENCY_CONFLICT" } });
   });
 
-  it("concurrent requests with one key create exactly one lead and one outbox row", async () => {
+  it("concurrent requests with one key create exactly one lead and one outbox row per event", async () => {
     const key = "concurrent-key-1";
     const body = advertiser({ organization: "SYNTHETIC Concurrent Co" });
     const results = await Promise.all(Array.from({ length: 12 }, () => createLead(req(body, { key }), deps())));
@@ -141,7 +150,7 @@ describe("POST /api/v1/leads service against PostgreSQL", () => {
     expect(refs.size).toBe(1);
     expect(await count("lead", `organization = 'SYNTHETIC Concurrent Co'`)).toBe(1);
     const leadRow = (await database.pool.query(`select id from lead where organization = 'SYNTHETIC Concurrent Co'`)).rows[0];
-    expect(await count("outbox", `resource_id = '${leadRow.id}'`)).toBe(1);
+    expect(await count("outbox", `resource_id = '${leadRow.id}'`)).toBe(2);
     expect(await count("audit_event", `entity_id = '${leadRow.id}'`)).toBe(1);
     expect(await count("idempotency", `key = '${key}'`)).toBe(1);
   });
