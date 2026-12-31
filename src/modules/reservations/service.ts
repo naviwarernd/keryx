@@ -246,6 +246,14 @@ async function bookingView(executor: DbExecutor, b: repo.BookingRow): Promise<Bo
   };
 }
 
+/** The booking created from a quote, or null (staff view, for the quote page). */
+export async function getBookingForQuote(db: Database, ctx: Ctx, quoteId: string): Promise<BookingDto | null> {
+  await assertActiveAdmin(db, ctx);
+  if (!isUuid(quoteId)) return null;
+  const row = await repo.findBookingByQuote(db, quoteId);
+  return row ? bookingView(db, row) : null;
+}
+
 /**
  * Records the documented written acceptance and atomically converts the quote's HELD set into a booking.
  * Fails closed when the hold is missing, incomplete or expired. Repeating the identical confirm returns the existing booking.

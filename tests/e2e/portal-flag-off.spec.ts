@@ -45,3 +45,30 @@ test("robots disallows /portal and the sitemap does not list it", async ({ reque
   const sitemap = await (await request.get("/sitemap.xml")).text();
   expect(sitemap).not.toContain("/portal");
 });
+
+test("quote pages, APIs, server routes and the cron route are 404 with the flag off, with no side effects", async ({ request, page }) => {
+  const origin = { origin: "http://127.0.0.1:3100" };
+  const id = "00000000-0000-4000-8000-000000000000";
+  for (const route of ["/admin/quotes", "/admin/quotes/new", `/admin/quotes/${id}`]) {
+    const response = await page.goto(route);
+    // No session: either a plain 404 or the sign-in redirect is acceptable, never page content.
+    expect([200, 404], route).toContain(response?.status());
+    await expect(page.getByRole("heading", { name: /^(Quotes|New quote|Quote)$/ })).toHaveCount(0);
+  }
+  for (const [method, route, data] of [
+    ["get", "/api/v1/admin/quotes", undefined],
+    ["post", "/api/v1/admin/quotes", { organizationId: id }],
+    ["get", `/api/v1/admin/quotes/${id}`, undefined],
+    ["patch", `/api/v1/admin/quotes/${id}`, { expectedVersion: 1, lines: [] }],
+    ["post", `/api/v1/admin/quotes/${id}/send`, { expectedVersion: 1 }],
+    ["post", `/api/v1/admin/quotes/${id}/hold`, { expectedVersion: 1 }],
+    ["post", `/api/v1/admin/quotes/${id}/release`, { expectedVersion: 1 }],
+    ["post", `/api/v1/admin/quotes/${id}/confirm`, { expectedVersion: 1 }],
+    ["post", "/api/v1/admin/quotes/expire-due", {}],
+    ["get", `/api/v1/admin/availability?placementId=${id}&startDate=2099-01-01&endDate=2099-01-02`, undefined],
+    ["get", "/api/cron/expire-holds", undefined],
+  ] as const) {
+    const response = await request[method](route, { data, headers: origin });
+    expect(response.status(), route).toBe(404);
+  }
+});

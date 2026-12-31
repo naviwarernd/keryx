@@ -83,6 +83,13 @@ B3 implementation notes (migration 0004, `src/modules/inventory`; no table or co
 - Refused with `RESERVATION_CONFLICT` (409): retiring, pausing, making non-sellable or shrinking the window of a unit that has a HELD or COMMITTED reservation not wholly in the past (`end_date` after today) that the change would not serve. The service checks this under row locks (placement, then units). Trigger `inventory_unit_guard` (migration 0004) enforces the same rule for any other writer, and locks the unit row first so it waits for an in-flight reservation insert (which holds the unit `FOR SHARE`).
 - `placement.capacity` (the public screen count) is not changed by the editor. Audit actions: `INVENTORY_CAPACITY_SET` (entity placement) and `INVENTORY_UNIT_UPDATED` (entity inventory_unit) with counts, unit key, state and dates only.
 
+B4 implementation notes (migration 0005, `src/modules/quotes`, `src/modules/reservations`):
+- New `quote` columns: `hold_duration_hours` (default 48, CHECK 1 to 720, set per quote by the founder), `sent_at`, `closed_at`, `closed_reason`, `acceptance_received_at`, `acceptance_note`. Written acceptance proof is `terms_version`, `contract_ref` and `acceptance_received_at` entered by an admin (plus the existing `accepted_at` and `accepted_by`). Unique index `quote_supersedes_key` allows one successor per revision. CHECK `quote_closed_check` ties DECLINED, EXPIRED and WITHDRAWN to `closed_at` (and a reason for DECLINED and WITHDRAWN).
+- Triggers: `quote_state_machine` (DRAFT to SENT or WITHDRAWN, SENT to ACCEPTED, DECLINED, EXPIRED or WITHDRAWN; DECLINED, EXPIRED and WITHDRAWN can never become ACCEPTED; terms are frozen once the quote leaves DRAFT; `lead_id` and the closing and acceptance fields stay writable) and `quote_line_draft_only` (lines change only while the parent quote is a DRAFT). An amendment is a new `quote` row with `supersedes_quote_id`; prices are cleared and re-entered. No default price, no catalog price and no tax calculation exist: every amount and the tax label are typed per line, and the amount identity is media + production - discount + tax in integer pesewas (bigint strings in JSON, currency GHS).
+- Dates are Africa/Accra date-only values with an exclusive end. A line without a placement or with a placement that is not eligible for commitments is conditional (`subject to approvals and site availability`); a conditional quote never holds, never confirms and never creates a booking.
+- Reservation routes: `POST /api/v1/admin/quotes/[id]/hold`, `/release`, `/confirm` (optional `Idempotency-Key`; a replay returns the first result with `Idempotent-Replay: true`), `POST /api/v1/admin/quotes/expire-due` (counts only), `POST /api/v1/admin/quotes/[id]/amend` and `/link`, `GET /api/v1/admin/availability` (indicative only) and `GET /api/cron/expire-holds` (404 unless `CRON_SECRET` is set, constant-time bearer, bounded batch, counts only, no `vercel.json` entry). Typed errors: `AVAILABILITY_CONFLICT` (409, with an alternate-enquiry hint), `HOLD_REQUIRED` (409), `IDEMPOTENCY_CONFLICT` (409), `INVENTORY_BLOCKED` (409), `VERSION_CONFLICT` (409).
+- Confirm converts the HELD rows to COMMITTED in place (booking_line_id set, quote_line_id and hold_expires_at cleared) and creates one booking with line snapshots. It creates no invoice: invoices are B5. Release and withdrawal free only HELD rows; booking cancellation is B5. Staff pages are `/admin/quotes`, `/admin/quotes/new` and `/admin/quotes/[id]`. Design record: `docs/adr/0008`.
+
 Schema includes private readiness docs and device mappings when actual CMS selected. Quote accepted with no inventory is NOT confirmed; conditional quote never holds/creates booking before eligibility. Existing lead is linked to organization on qualification; do not auto-merge by contact or expose another organization's lead. Use explicit owner linking with audit.
 
 ### Critical reservation algorithm (B)
@@ -147,7 +154,7 @@ Example A POST (fake values for testing only, do not seed prod):
 ```
 Response 201: {"data":{"reference":"KX-7M9QT4V2","received":true},"requestId":"..."}; replay same status/body/reference, no endpoint for anonymous lead retrieval. Never call a lead a reservation.
 
-### B endpoint additions (deferred)
+### B endpoint additions (quotes and reservations built in B4; the rest deferred)
 | Method path | Purpose |
 |---|---|
 | GET/POST /api/v1/admin/organizations; POST /api/v1/admin/organizations/:id/invite | owner creates verified customer/invite |

@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-31
+
+Release B, task B4 (quote and reservation engine). Behind `ENABLE_PILOT_PORTAL` (development, test and preview only). No invoices, payments, creatives or portal pages yet.
+
+### Added
+- Migration `0005_release_b_quotes`: quote hold duration, sent, closed and acceptance columns, one-successor index, closed check, trigger `quote_state_machine` (state machine at database level, final statuses can never become ACCEPTED, terms frozen after DRAFT) and `quote_line_draft_only`.
+- `src/modules/quotes` (versioned quotes with explicit pesewa pricing, conditional detection, lead and organization links, amendments, availability) and `src/modules/reservations` (atomic hold, release, expiry, confirm with written acceptance, idempotency, bounded retries).
+- API: quotes (list, create, show, patch, send, amend, link), hold, release, confirm, expire-due, `GET /api/v1/admin/availability` (indicative) and `GET /api/cron/expire-holds` (404 unless `CRON_SECRET`, bearer, bounded, counts only).
+- Staff pages `/admin/quotes`, `/admin/quotes/new`, `/admin/quotes/[id]` with server actions, conflict messages, expiry display, booking reference and audit timeline. "Quotes" nav entry only with the flag on.
+- Tests: pricing, dates, state machine, conditional, expiry and hashing units; real PostgreSQL 17 and 18 concurrency tests (wall overlap, 8 sellable units with 9 holds, multi-line rollback, adjacency, expiry, replay, concurrent confirm); route, authorization and flag-off tests; Playwright flow, conflict, conditional, axe, keyboard, overflow and flag-off specs. Screenshots in `docs/screenshots/admin-quote*` (synthetic).
+- `docs/adr/0008`.
+
+### Changed
+- `quoteDetail` is exported for reuse; `expireDueQuotes` also expires lapsed holds.
+
 ## [0.14.0] - 2026-12-23
 
 Release B, task B3 (readiness and capacity editor). Behind `ENABLE_PILOT_PORTAL` (development, test and preview only). Reservations, quotes and bookings are not built yet.
