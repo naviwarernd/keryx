@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { expect, request as playwrightRequest, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
+import { expect, request as playwrightRequest, type APIRequestContext, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { Pool } from "pg";
 import { makePng } from "../../../src/modules/creatives/fixtures";
 
@@ -343,4 +343,43 @@ export async function approveCreativeForBooking(page: Page, file: string = CATAL
   expect(result.completeStatus).toBe(200);
   await approveCreativeInUi(page, reference);
   await page.goto(url);
+}
+
+// ---------------------------------------------------------------- Release B7 portal pages
+
+/** Seeds a synthetic member and returns a fresh browser context signed in as that member, plus the seeded email. */
+export async function memberBrowser(browser: Browser, file: string, organizationId: string, role: "ADVERTISER_ADMIN" | "ADVERTISER_VIEWER" = "ADVERTISER_ADMIN"): Promise<{ context: BrowserContext; page: Page; email: string }> {
+  const out = execFileSync("pnpm", ["exec", "tsx", "--conditions", "react-server", "scripts/e2e-seed-session.ts", "member", "-", organizationId, role], {
+    env: { ...process.env, APP_ENV: "test", E2E_DB_INFO_FILE: file },
+    encoding: "utf8",
+  });
+  const s = JSON.parse(out.trim().split("\n").pop() ?? "") as { name: string; value: string; email: string };
+  const origin = dbInfo(file).origin;
+  const context = await browser.newContext({ baseURL: origin });
+  await context.addCookies([{ name: s.name, value: s.value, url: origin, httpOnly: true, sameSite: "Lax" }]);
+  return { context, page: await context.newPage(), email: s.email };
+}
+
+/** Adds an ACTIVE membership for an existing synthetic user (found by email) in another organization. */
+export async function addMembership(file: string, email: string, organizationId: string, role: "ADVERTISER_ADMIN" | "ADVERTISER_VIEWER" = "ADVERTISER_ADMIN"): Promise<void> {
+  await pool(file).query(
+    `insert into membership (organization_id, user_id, role, status) select $1, id, $3, 'ACTIVE' from "user" where email = $2`,
+    [organizationId, email, role],
+  );
+}
+
+/** Staff drives a confirmed booking (page on the booking) to LIVE through the real admin forms. Synthetic data only. */
+export async function takeBookingLive(page: Page): Promise<void> {
+  await recordPayment(page, "126500");
+  await verifyFirstPayment(page);
+  await approveCreativeForBooking(page);
+  await page.locator("#s-window").fill("06:00 to 22:00 daily");
+  await page.locator("#s-device").fill("SYN-PLAYLIST-1");
+  await page.getByRole("button", { name: "Save schedule readiness" }).click();
+  await expect(page.getByTestId("schedule-summary")).toContainText("SYN-PLAYLIST-1");
+  await page.getByRole("button", { name: "Schedule booking" }).click();
+  await expect(page.getByTestId("booking-status")).toContainText("Scheduled");
+  await page.locator("#a-note").fill("Synthetic test: seen on site by the founder");
+  await page.getByRole("button", { name: "Confirm activation" }).click();
+  await expect(page.getByTestId("booking-status")).toContainText("Live");
 }

@@ -9,6 +9,25 @@ test("/portal and /portal/accept are plain 404 pages with the flag off", async (
   }
 });
 
+test("portal booking pages and APIs are 404 with the flag off", async ({ page, request }) => {
+  const origin = { origin: "http://127.0.0.1:3100" };
+  const id = "00000000-0000-4000-8000-000000000000";
+  for (const route of [`/portal/bookings/${id}`, `/portal/bookings/${id}?tab=creative`, "/portal?organization=x"]) {
+    const response = await page.goto(route);
+    expect(response?.status(), route).toBe(404);
+    await expect(page.getByText(/Advertiser portal|Campaign not found/)).toHaveCount(0);
+  }
+  for (const [method, route, data] of [
+    ["get", "/api/v1/portal/bookings", undefined],
+    ["get", `/api/v1/portal/bookings/${id}`, undefined],
+    ["post", `/api/v1/portal/bookings/${id}/renewal`, { privacyAcknowledged: true }],
+    ["post", `/api/v1/portal/bookings/${id}/creative/upload-token`, {}],
+  ] as const) {
+    const response = await request[method](route, { data, headers: origin });
+    expect(response.status(), route).toBe(404);
+  }
+});
+
 test("portal and organization APIs return 404 with no side effects when the flag is off", async ({ request }) => {
   const origin = { origin: "http://127.0.0.1:3100" };
   const accept = await request.post("/api/v1/portal/invitations/accept", { data: { token: "x".repeat(43) }, headers: origin });

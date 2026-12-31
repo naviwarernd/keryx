@@ -89,7 +89,7 @@ test("staff creates an organization and an invitation, the invitee accepts once 
   await expect(page).toHaveURL(/\/portal$/);
   await expect(page.getByRole("heading", { level: 1, name: orgName })).toBeVisible();
   await expect(page.getByText("Role:")).toContainText("Viewer");
-  await expect(page.getByText("Your campaigns will appear here once bookings exist.")).toBeVisible();
+  await expect(page.getByText("Your campaigns will appear here once your first booking is confirmed.")).toBeVisible();
   // The portal has no public site navigation of staff links.
   await expect(page.getByRole("link", { name: "Admin" })).toHaveCount(0);
 
