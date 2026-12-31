@@ -16,7 +16,7 @@ Release B, task B5 (booking and invoice admin). Behind `ENABLE_PILOT_PORTAL` (de
 - `docs/adr/0009`.
 
 ### Changed
-- Cancellation locks the issued invoice unconditionally, so it serializes with a concurrent payment report. Cancelling with `NO_REFUND_DUE` while verified funds are held now needs `retainFundsAcknowledged: true` (checkbox on the booking page) and the audit event records the retained net.
+- Cancellation locks the issued invoice unconditionally, so it serializes with a concurrent payment report. Cancelling with `NO_REFUND_DUE` while verified funds are held now needs `retainFundsAcknowledged: true` (checkbox on the booking page) and the audit event records the retained net. Verifying a reported payment on a cancelled booking is refused; rejecting it is still allowed.
 - The quote page links to its booking and describes the invoice that confirm now issues.
 
 ### Known gaps

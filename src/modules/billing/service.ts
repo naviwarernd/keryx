@@ -259,6 +259,8 @@ export async function verifyPayment(db: Database, ctx: Ctx, paymentId: string, i
     await assertActiveAdmin(tx, ctx);
     const { inv, pay } = await lockForDecision(tx, paymentId, d.expectedVersion, "REPORTED", "verify");
     if (inv.state !== "ISSUED") throw new AdminError("INVALID_TRANSITION", "This invoice is void. Reject the payment instead.");
+    const bk = await repo.bookingState(tx, inv.bookingId);
+    if (!bk || bk.status === "CANCELLED") throw new AdminError("INVALID_TRANSITION", "This booking is cancelled. Reject the payment instead; funds cannot be verified against a cancelled booking.");
     const row = await repo.updatePaymentRow(tx, paymentId, d.expectedVersion, { state: "VERIFIED", verifiedBy: ctx.userId, verifiedAt: now, clearanceRef: d.clearanceRef });
     if (!row) throw new AdminError("VERSION_CONFLICT", STALE);
     await recordAuditEvent(tx, {

@@ -480,6 +480,18 @@ describe("cancellation", () => {
     }
   });
 
+  it("a payment reported before the cancel cannot be verified afterwards, but can still be rejected", async () => {
+    const b = await book();
+    const r = await billing.recordPayment(db(), ctx(), b.invoice.id, paymentBody(500));
+    const p = r.payments[r.payments.length - 1]!;
+    await ops.cancelBooking(db(), ctx(), b.booking.id, { expectedVersion: await ver(b.booking.id), reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE" }, {}, N(T_BEFORE));
+    expect((await errOf(billing.verifyPayment(db(), ctx(), p.id, verifyBody(p.version)))).code).toBe("INVALID_TRANSITION");
+    const state = async () => (await q(`SELECT state FROM payment_record WHERE id = $1`, [p.id])).rows[0].state as string;
+    expect(await state()).toBe("REPORTED");
+    await billing.rejectPayment(db(), ctx(), p.id, { expectedVersion: p.version, reason: "SYNTHETIC rejected after cancel" });
+    expect(await state()).toBe("REJECTED");
+  });
+
   it("a cancelled booking takes no new payment report and its transitions are closed; credit is recorded as a decision only", async () => {
     const b = await book();
     await pay(b);
