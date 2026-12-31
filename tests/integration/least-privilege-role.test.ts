@@ -164,6 +164,34 @@ describe("least-privilege runtime role", () => {
     expect(enabled).toBe(9);
   });
 
+  it("B9 delivery write paths work for the restricted role and its guards still fire", async () => {
+    const b = await insertBookingFixture(database.pool, { format: "SCREEN", resolution_width_px: 1920, resolution_height_px: 1080, orientation: "LANDSCAPE", operating_hours_spec: JSON.stringify({ summary: "SYNTHETIC" }), capacity: 2 });
+    const one = async (sql: string, params: unknown[] = []) => (await rolePool.query(sql, params)).rows[0] as Record<string, string>;
+    const sha = "b".repeat(64);
+    const dev = await one(`INSERT INTO delivery_device_map (source_system, device_ref, placement_id, created_by) VALUES ('synthetic', 'SYNTH-DEVICE-R', $1, $2) RETURNING id`, [b.placementId, b.staffId]);
+    await rolePool.query(`UPDATE delivery_device_map SET active = false, deactivated_at = now() WHERE id = $1`, [dev.id]);
+    expect(await sqlState(rolePool.query(`UPDATE delivery_device_map SET device_ref = 'x' WHERE id = $1`, [dev.id]))).toBe(INTEGRITY);
+    const batch = await one(
+      `INSERT INTO ingestion_batch (batch_key, source_system, file_sha256, format, mapping, rows_parsed, rows_inserted, rows_duplicate, rows_rejected, reject_counts, coverage_start, coverage_end, known_gaps, created_by)
+       VALUES ($1, 'synthetic', $1, 'CSV', '{}', 1, 1, 0, 0, '{}', '2031-01-01', '2031-01-02', '[]', $2) RETURNING id`,
+      [sha, b.staffId],
+    );
+    await rolePool.query(`INSERT INTO delivery_coverage (ingestion_batch_id, booking_line_id, device_ref, covered_from, covered_to) VALUES ($1, $2, 'SYNTH-DEVICE-R', '2031-01-01', '2031-01-02')`, [batch.id, b.bookingLineId]);
+    expect(await sqlState(rolePool.query(`UPDATE ingestion_batch SET rows_parsed = 5 WHERE id = $1`, [batch.id]))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`DELETE FROM ingestion_batch WHERE id = $1`, [batch.id]))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`DELETE FROM delivery_coverage WHERE ingestion_batch_id = $1`, [batch.id]))).toBe(INTEGRITY);
+    // A report is drafted and published by the role; a published revision then refuses edits and deletes.
+    const rep = await one(`INSERT INTO report (booking_id, period_start, period_end, source_coverage, metrics_snapshot) VALUES ($1, '2031-01-01', '2031-01-07', '{}', '{}') RETURNING id`, [b.bookingId]);
+    await rolePool.query(`UPDATE report SET status = 'PUBLISHED', approved_by = $2, approved_at = now(), published_by = $2, published_at = now() WHERE id = $1`, [rep.id, b.staffId]);
+    expect(await sqlState(rolePool.query(`UPDATE report SET metrics_snapshot = '{"x":1}' WHERE id = $1`, [rep.id]))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`DELETE FROM report WHERE id = $1`, [rep.id]))).toBe(INTEGRITY);
+    // The role cannot drop the B9 guards.
+    for (const statement of [`DROP TRIGGER ingestion_batch_append_only ON ingestion_batch`, `DROP TRIGGER evidence_final_immutable ON evidence`, `ALTER TABLE delivery_coverage DISABLE TRIGGER delivery_coverage_append_only`]) {
+      expect(await sqlState(rolePool.query(statement)), statement).toBe(PERMISSION_DENIED);
+    }
+    expect(await sqlState(rolePool.query(`TRUNCATE ingestion_batch CASCADE`))).toBe(PERMISSION_DENIED);
+  });
+
   it("B5 billing write paths work for the restricted role and its guards still fire", async () => {
     const b = await insertBookingFixture(database.pool);
     const one = async (sql: string, params: unknown[] = []) => (await rolePool.query(sql, params)).rows[0] as Record<string, string>;

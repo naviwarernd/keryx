@@ -83,7 +83,7 @@ export function computeBlockers(input: BlockerInput): Blocker[] {
   }
   if (input.target === "COMPLETED") {
     if (!hasEnded(input.endDate, input.today)) out.push(b("END_DATE_NOT_PASSED", "The booking has not reached its end date yet (the end date is exclusive, Africa/Accra)."));
-    if (!input.reportEvidenceApproved) out.push(b("REPORT_EVIDENCE_NOT_APPROVED", "Report or evidence approval is not recorded (the reporting module is not yet available). An admin can record an exception with a reason."));
+    if (!input.reportEvidenceApproved) out.push(b("REPORT_EVIDENCE_NOT_APPROVED", "No delivery report is published for this booking. Publish a report, or an admin can record an exception with a reason."));
   }
   return out;
 }

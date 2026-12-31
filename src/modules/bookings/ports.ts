@@ -4,6 +4,7 @@ import type { DbExecutor } from "@/db/client";
 import { bookingGateRecord } from "@/db/schema";
 import { getCreativeStorageMode, type ResolvedCreativeStorageMode } from "@/lib/env";
 import { bookingCreativeGate } from "@/modules/creatives/repo";
+import { hasPublishedReport } from "@/modules/delivery/repo";
 import type { GatePortDto } from "./types";
 
 /**
@@ -12,12 +13,14 @@ import type { GatePortDto } from "./types";
  *  - creativeApprovedForBooking: with CREATIVE_STORAGE_MODE=off (the default) the creative module is unavailable and the port BLOCKS scheduling and
  *    going live; the only way through is the audited manual record (deprecated, ADR 0010). With the mode on, the gate passes only when every booking
  *    line has a current APPROVED creative_version whose asset is VERIFIED, and manual records are ignored and refused, so they cannot bypass it.
- *  - reportEvidenceForBooking: report and evidence arrive in B9. Blocks completion by default; an admin can record an exception with a reason.
+ *  - reportEvidenceForBooking (B9, ADR 0012): completion passes when a PUBLISHED delivery report exists for the booking, OR an admin recorded the
+ *    audited exception with a reason. The exception stays available because a real CMS may not produce usable logs. Otherwise completion is blocked.
  */
-export const REPORT_MODULE_AVAILABLE = false;
+export const REPORT_MODULE_AVAILABLE = true;
 /** Deprecated: the manual creative record exists only while creative storage is off. */
 export const manualCreativeRecordAllowed = (mode: ResolvedCreativeStorageMode = getCreativeStorageMode()): boolean => mode === "off";
-export const reportExceptionAllowed = (): boolean => !REPORT_MODULE_AVAILABLE;
+/** The audited exception is kept after B9 on purpose (docs/04: no logs is a real outcome). It needs a reason and is audited like every gate record. */
+export const reportExceptionAllowed = (): boolean => true;
 
 async function latest(executor: DbExecutor, bookingId: string, gate: "CREATIVE_APPROVED" | "REPORT_EVIDENCE") {
   const [row] = await executor
@@ -46,7 +49,9 @@ export async function creativeApprovedForBooking(executor: DbExecutor, bookingId
 }
 
 export async function reportEvidenceForBooking(executor: DbExecutor, bookingId: string): Promise<GatePortDto> {
+  const published = await hasPublishedReport(executor, bookingId);
+  if (published) return { approved: true, source: "MODULE", message: "A delivery report is published for this booking.", recordedAt: published.publishedAt };
   const rec = await latest(executor, bookingId, "REPORT_EVIDENCE");
   if (rec) return { approved: true, source: "EXCEPTION", message: "Report or evidence exception recorded by an admin, with a reason.", recordedAt: rec.createdAt };
-  return { approved: false, source: "NONE", message: "Reporting module not yet available. Completion is blocked until an admin records an exception.", recordedAt: null };
+  return { approved: false, source: "NONE", message: "No delivery report is published for this booking. Publish a report, or an admin can record an exception with a reason.", recordedAt: null };
 }

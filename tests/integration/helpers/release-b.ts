@@ -90,8 +90,8 @@ export interface BookingFixture extends QuoteFixture {
 }
 
 /** Accepted quote, booking and booking line. */
-export async function insertBookingFixture(pool: Pool): Promise<BookingFixture> {
-  const f = await insertQuoteFixture(pool);
+export async function insertBookingFixture(pool: Pool, placementOverrides: Record<string, unknown> = {}): Promise<BookingFixture> {
+  const f = await insertQuoteFixture(pool, placementOverrides);
   await acceptQuote(pool, f);
   const bookingId = await insertRow(pool, "booking", {
     quote_id: f.quoteId,
@@ -141,4 +141,18 @@ export async function insertHold(pool: Pool, unitId: string, quoteLineId: string
     state: "HELD",
     hold_expires_at: "2099-01-01T00:00:00Z",
   });
+}
+
+/** Walks a CONFIRMED booking to LIVE with the records the state machine triggers need (SYNTHETIC rows, written directly). */
+export async function makeBookingLive(pool: Pool, f: Pick<BookingFixture, "bookingId" | "staffId">, activatedAt = "2031-01-01T08:00:00Z"): Promise<void> {
+  await insertRow(pool, "booking_schedule", { booking_id: f.bookingId, operating_window: "SYNTHETIC 08:00-18:00", device_reference: "SYNTH-DEVICE-1", recorded_by: f.staffId });
+  await pool.query(`UPDATE booking SET status = 'SCHEDULED' WHERE id = $1`, [f.bookingId]);
+  await insertRow(pool, "booking_activation", { booking_id: f.bookingId, activated_at: activatedAt, confirmed_by: f.staffId, evidence_note: "SYNTHETIC activation" });
+  await pool.query(`UPDATE booking SET status = 'LIVE' WHERE id = $1`, [f.bookingId]);
+}
+
+/** An APPROVED, VERIFIED creative version for the booking (SYNTHETIC bytes are never stored; only the rows exist). */
+export async function insertApprovedVersion(pool: Pool, f: Pick<BookingFixture, "bookingId" | "staffId">, versionNo = 1, decisionAt = "2030-12-20T09:00:00Z"): Promise<string> {
+  const assetId = await insertFileAsset(pool, f.staffId, { status: "VERIFIED", sha256: SHA, verified_at: decisionAt, scan_status: "CLEAN", scanned_at: decisionAt, booking_id: f.bookingId });
+  return insertRow(pool, "creative_version", { booking_id: f.bookingId, version_no: versionNo, file_asset_id: assetId, sha256: SHA, mime: "image/png", width_px: 10, height_px: 10, status: "APPROVED", uploaded_by: f.staffId, decision_by: f.staffId, decision_at: decisionAt, rights_ack_at: decisionAt });
 }
