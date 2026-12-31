@@ -493,8 +493,12 @@ describe("report and settlement", () => {
     await expectPgError(insertRow(database.pool, "settlement", row({ revision: 3, amount_due_pesewas: 10_001 })), PG.check, "settlement_amounts_check");
     await expectPgError(insertRow(database.pool, "settlement", row({ revision: 3, attributable_receipts_pesewas: -1, amount_due_pesewas: 0 })), PG.check, "settlement_amounts_check");
     await expectPgError(insertRow(database.pool, "settlement", row({ revision: 3, period_end: "2031-01-01" })), PG.check, "settlement_period_check");
-    await expectPgError(insertRow(database.pool, "settlement", row({ revision: 3, status: "PAID", approved_by: staffId, approved_at: new Date().toISOString(), paid_at: new Date().toISOString() })), PG.check, "settlement_status_fields_check");
-    await insertRow(database.pool, "settlement", row({ revision: 3, status: "PAID", approved_by: staffId, approved_at: new Date().toISOString(), paid_at: new Date().toISOString(), manual_paid_ref: "SYNTHETIC-PAYOUT-1" }));
+    await expectPgError(insertRow(database.pool, "settlement", row({ revision: 3, status: "PAID", approved_by: staffId, approved_at: new Date().toISOString(), paid_at: new Date().toISOString(), host_agreement_id: await insertRow(database.pool, "host_agreement", { site_id: siteId, version: 9, share_bps: 1, effective_from: "2031-01-01", agreement_reference: "S", signed_on: "S", allocation_method: "S", created_by: staffId }), input_hash: "a".repeat(64), calculator_version: "t", snapshot: "{}" })), PG.check, "settlement_status_fields_check");
+    const paid = { revision: 3, status: "PAID", approved_by: staffId, approved_at: new Date().toISOString(), paid_at: new Date().toISOString(), manual_paid_ref: "SYNTHETIC-PAYOUT-1" };
+    // B10: a frozen settlement must carry its agreement, calculation and hash.
+    await expectPgError(insertRow(database.pool, "settlement", row(paid)), PG.check, "settlement_frozen_check");
+    const agreementId = await insertRow(database.pool, "host_agreement", { site_id: siteId, version: 1, share_bps: 3000, effective_from: "2031-01-01", agreement_reference: "SYNTHETIC-AGR", signed_on: "SYNTHETIC", signed_confirmed: true, allocation_method: "SYNTHETIC pro rata", created_by: staffId });
+    await insertRow(database.pool, "settlement", row({ ...paid, host_agreement_id: agreementId, input_hash: "a".repeat(64), calculator_version: "test", snapshot: JSON.stringify({}) }));
     await expectPgError(q(`DELETE FROM site WHERE id = $1`, [siteId]), PG.restrict, "settlement_site_id_site_id_fk");
   });
 });

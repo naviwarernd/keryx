@@ -22,9 +22,9 @@ const RELEASE_A_TABLES = [
 ];
 
 const RELEASE_B_TABLES = [
-  "booking", "booking_activation", "booking_cancellation", "booking_gate_record", "booking_line", "booking_schedule", "creative_version", "delivery_coverage", "delivery_creative_map", "delivery_device_map", "delivery_event", "evidence", "file_asset", "incident", "ingestion_batch", "inventory_unit",
+  "booking", "booking_activation", "booking_cancellation", "booking_gate_record", "booking_line", "booking_schedule", "creative_version", "delivery_coverage", "delivery_creative_map", "delivery_device_map", "delivery_event", "evidence", "file_asset", "host_agreement", "incident", "ingestion_batch", "inventory_unit",
   "invitation", "invoice", "membership", "organization", "payment_adjustment", "payment_record", "quote", "quote_line", "report", "reservation",
-  "settlement",
+  "settlement", "settlement_payout",
 ];
 
 describe("migrations from an empty database", () => {
@@ -74,7 +74,7 @@ describe("migrations from an empty database", () => {
     const before = await count();
     await runMigrations(database.url);
     expect(await count()).toBe(before);
-    expect(before).toBe(12);
+    expect(before).toBe(13);
   });
 
   it("installs the append-only and immutability triggers", async () => {

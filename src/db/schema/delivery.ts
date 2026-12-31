@@ -13,6 +13,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { placement, site } from "./catalog";
 import { booking, bookingLine } from "./commercial";
@@ -36,6 +37,7 @@ export const INCIDENT_STATES = ["OPEN", "RESOLVED"] as const;
 export const INCIDENT_DECISIONS = ["NONE", "MAKEGOOD", "CREDIT"] as const;
 export const REPORT_STATUSES = ["DRAFT", "APPROVED", "PUBLISHED"] as const;
 export const SETTLEMENT_STATUSES = ["DRAFT", "APPROVED", "PAID"] as const;
+export const PAYOUT_METHODS = ["BANK", "MOMO"] as const;
 
 const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 const pesewas = (name: string) => bigint(name, { mode: "number" });
@@ -422,6 +424,42 @@ export const report = pgTable(
   ],
 );
 
+/**
+ * B10: the founder-entered host agreement snapshot for one site. There is no default share anywhere in the code.
+ * Append-only: a change is a new version row (trigger in drizzle/0012), so an agreement used by an approved statement can never be edited.
+ * `effective_to` is exclusive and date-only (Africa/Accra); null means open ended.
+ */
+export const hostAgreement = pgTable(
+  "host_agreement",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => site.id, { onDelete: "restrict" }),
+    version: integer("version").notNull(),
+    shareBps: integer("share_bps").notNull(),
+    effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+    effectiveTo: date("effective_to", { mode: "string" }),
+    // Free text: the agreement reference and when it was signed. Software never verifies a signature.
+    agreementReference: text("agreement_reference").notNull(),
+    signedOn: text("signed_on").notNull(),
+    // The founder's explicit confirmation that a signed agreement exists. An unsigned record blocks approval.
+    signedConfirmed: boolean("signed_confirmed").notNull().default(false),
+    allocationMethod: text("allocation_method").notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => staff.userId, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("host_agreement_site_version_key").on(t.siteId, t.version),
+    check("host_agreement_version_check", sql`${t.version} >= 1`),
+    check("host_agreement_share_check", sql`${t.shareBps} between 0 and 10000`),
+    check("host_agreement_range_check", sql`${t.effectiveTo} is null or ${t.effectiveTo} > ${t.effectiveFrom}`),
+    check("host_agreement_text_check", sql`char_length(btrim(${t.agreementReference})) > 0 and char_length(btrim(${t.signedOn})) > 0 and char_length(btrim(${t.allocationMethod})) > 0`),
+  ],
+);
+
 export const settlement = pgTable(
   "settlement",
   {
@@ -443,6 +481,13 @@ export const settlement = pgTable(
     approvedBy: text("approved_by").references(() => staff.userId, { onDelete: "restrict" }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     paidAt: timestamp("paid_at", { withTimezone: true }),
+    // B10: agreement used, the previous revision this one corrects, and the frozen calculation.
+    hostAgreementId: uuid("host_agreement_id").references(() => hostAgreement.id, { onDelete: "restrict" }),
+    supersedesId: uuid("supersedes_id").references((): AnyPgColumn => settlement.id, { onDelete: "restrict" }),
+    inputHash: text("input_hash"),
+    calculatorVersion: text("calculator_version"),
+    // Full calculator output (inputs, line breakdown, reconciliation). Payment references are masked to the last 4 characters.
+    snapshot: jsonb("snapshot"),
     createdBy: text("created_by")
       .notNull()
       .references(() => staff.userId, { onDelete: "restrict" }),
@@ -466,5 +511,43 @@ export const settlement = pgTable(
         or (${t.status} = 'PAID' and ${t.approvedBy} is not null and ${t.approvedAt} is not null and ${t.paidAt} is not null and ${t.manualPaidRef} is not null and char_length(btrim(${t.manualPaidRef})) > 0)`,
     ),
     check("settlement_version_check", sql`${t.version} >= 1`),
+    // A frozen statement always carries its agreement, calculation and hash. Rows from before B10 (no agreement) are DRAFT-only history.
+    check(
+      "settlement_frozen_check",
+      sql`${t.status} = 'DRAFT' or (${t.hostAgreementId} is not null and ${t.inputHash} is not null and ${t.calculatorVersion} is not null and ${t.snapshot} is not null)`,
+    ),
+    check("settlement_hash_check", sql`${t.inputHash} is null or ${t.inputHash} ~ '${sql.raw(SHA256)}'`),
+  ],
+);
+
+/**
+ * B10: the manual record that a host payout was made outside this system. No transfer or integration exists.
+ * Append-only (trigger in drizzle/0012). One per settlement.
+ */
+export const settlementPayout = pgTable(
+  "settlement_payout",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    settlementId: uuid("settlement_id")
+      .notNull()
+      .references(() => settlement.id, { onDelete: "restrict" }),
+    method: text("method", { enum: PAYOUT_METHODS }).notNull(),
+    // Free text bank or mobile money reference. Never audited or logged.
+    externalReference: text("external_reference").notNull(),
+    paidOn: date("paid_on", { mode: "string" }).notNull(),
+    amountPesewas: pesewas("amount_pesewas").notNull(),
+    // Required (non blank) when the amount differs from the approved amount; null otherwise.
+    partialReason: text("partial_reason"),
+    recordedBy: text("recorded_by")
+      .notNull()
+      .references(() => staff.userId, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("settlement_payout_settlement_key").on(t.settlementId),
+    check("settlement_payout_method_check", sql`${t.method} in (${inList(PAYOUT_METHODS)})`),
+    check("settlement_payout_amount_check", sql`${t.amountPesewas} > 0`),
+    check("settlement_payout_reference_check", sql`char_length(btrim(${t.externalReference})) > 0`),
+    check("settlement_payout_reason_check", sql`${t.partialReason} is null or char_length(btrim(${t.partialReason})) > 0`),
   ],
 );

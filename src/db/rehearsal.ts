@@ -19,7 +19,7 @@ export type RehearsalStep = { name: string; status: "ok" | "NOT VERIFIED"; detai
 
 /** Release A triggers (migration 0001). The v0.11.0 schema is migrations 0000 + 0001. */
 export const RELEASE_A_TRIGGERS = ["audit_event_append_only", "audit_event_no_truncate", "lead_immutable_fields", "lead_note_append_only", "lead_note_no_truncate"];
-/** Release B triggers (migration 0003, plus inventory_unit_guard from 0004, the quote state machine from 0005 and the billing guards from 0006, the booking operations guards from 0007, the delivery guards from 0011). */
+/** Release B triggers (migration 0003, plus inventory_unit_guard from 0004, the quote state machine from 0005 and the billing guards from 0006, the booking operations guards from 0007, the delivery guards from 0011, the host statement guards from 0012). */
 export const RELEASE_B_TRIGGERS = [
   "booking_activation_append_only",
   "booking_cancellation_append_only",
@@ -37,6 +37,7 @@ export const RELEASE_B_TRIGGERS = [
   "evidence_final_immutable",
   "evidence_no_delete",
   "evidence_review_fields_only",
+  "host_agreement_append_only",
   "incident_no_delete",
   "incident_resolved_final",
   "ingestion_batch_append_only",
@@ -56,6 +57,8 @@ export const RELEASE_B_TRIGGERS = [
   "quote_state_machine",
   "report_published_immutable",
   "reservation_unit_guard",
+  "settlement_guard",
+  "settlement_payout_append_only",
 ];
 export const EXPECTED_TRIGGERS = [...RELEASE_A_TRIGGERS, ...RELEASE_B_TRIGGERS].sort();
 /** Release B tables added by migration 0002 (additive; empty after an upgrade). */

@@ -7,7 +7,7 @@ import { parseEnv } from "../../src/lib/env";
 import { addNote, updateLead } from "../../src/modules/leads/admin-service";
 import { createLead } from "../../src/modules/leads/service";
 import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
-import { insertLead, insertStaff, PG } from "./helpers/fixtures";
+import { insertLead, insertSite, insertStaff, PG } from "./helpers/fixtures";
 import { insertBookingFixture, insertQuoteFixture, insertQuoteLine, insertUnit, insertUser } from "./helpers/release-b";
 
 /**
@@ -209,6 +209,29 @@ describe("least-privilege runtime role", () => {
     await rolePool.query(`INSERT INTO payment_adjustment (invoice_id, payment_record_id, kind, amount_pesewas, reason, recorded_by) VALUES ($1, $2, 'REFUND', 100, 'SYNTHETIC', $3)`, [inv.id, pay.id, b.staffId]);
     expect(await sqlState(rolePool.query(`INSERT INTO payment_adjustment (invoice_id, payment_record_id, kind, amount_pesewas, reason, recorded_by) VALUES ($1, $2, 'REFUND', 501, 'SYNTHETIC', $3)`, [inv.id, pay.id, b.staffId]))).toBe(INTEGRITY);
     expect(await sqlState(rolePool.query(`UPDATE payment_adjustment SET amount_pesewas = 1`))).toBe(INTEGRITY);
+  });
+
+  it("B10 host statement write paths work for the restricted role and the agreement, settlement and payout guards still fire", async () => {
+    const staffId = await insertStaff(database.pool);
+    const siteId = await insertSite(database.pool);
+    const one = async (sql: string, params: unknown[] = []) => (await rolePool.query(sql, params)).rows[0] as Record<string, string>;
+    const agr = await one(
+      `INSERT INTO host_agreement (site_id, version, share_bps, effective_from, agreement_reference, signed_on, signed_confirmed, allocation_method, created_by) VALUES ($1, 1, 1500, '2031-01-01', 'SYNTHETIC-AGR', 'SYNTHETIC', true, 'SYNTHETIC', $2) RETURNING id`,
+      [siteId, staffId],
+    );
+    expect(await sqlState(rolePool.query(`UPDATE host_agreement SET share_bps = 1 WHERE id = $1`, [agr.id]))).toBe(INTEGRITY);
+    const st = await one(
+      `INSERT INTO settlement (site_id, period_start, period_end, share_bps, attributable_receipts_pesewas, allocation_method, amount_due_pesewas, host_agreement_id, input_hash, calculator_version, snapshot, created_by) VALUES ($1, '2031-03-01', '2031-04-01', 1500, 1000, 'SYNTHETIC', 150, $2, $3, 'b10-1', '{}', $4) RETURNING id`,
+      [siteId, agr.id, "e".repeat(64), staffId],
+    );
+    await rolePool.query(`UPDATE settlement SET amount_due_pesewas = 100, version = version + 1 WHERE id = $1`, [st.id]);
+    await rolePool.query(`UPDATE settlement SET status = 'APPROVED', approved_by = $2, approved_at = now(), version = version + 1 WHERE id = $1`, [st.id, staffId]);
+    expect(await sqlState(rolePool.query(`UPDATE settlement SET amount_due_pesewas = 1 WHERE id = $1`, [st.id]))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`DELETE FROM settlement WHERE id = $1`, [st.id]))).toBe(INTEGRITY);
+    await rolePool.query(`INSERT INTO settlement_payout (settlement_id, method, external_reference, paid_on, amount_pesewas, recorded_by) VALUES ($1, 'MOMO', 'SYNTHETIC-REF', '2031-04-05', 100, $2)`, [st.id, staffId]);
+    await rolePool.query(`UPDATE settlement SET status = 'PAID', paid_at = now(), manual_paid_ref = 'SYNTHETIC-REF', version = version + 1 WHERE id = $1`, [st.id]);
+    expect(await sqlState(rolePool.query(`UPDATE settlement_payout SET amount_pesewas = 1`))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`UPDATE settlement SET version = version + 1 WHERE id = $1`, [st.id]))).toBe(INTEGRITY);
   });
 
   it("B6 creative write paths work for the restricted role, purge deletes only unreferenced assets, and the immutability and scan gate hold", async () => {
