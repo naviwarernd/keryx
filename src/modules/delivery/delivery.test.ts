@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { classifyRows, normalizeRecord, parseCsv, parseJsonLog, parseLog, parseTime, previewTokenOf, missingMappedColumns, type MatchContext } from "./import";
 import { computeMetrics, dateToMs, intersect, mergeIntervals, subtractIntervals, summarizeWall, timeToSeconds, type MetricsInput } from "./metrics";
+import { portalCoverage } from "./report";
 import { escapeHtml, csvCell, renderReportCsv, renderReportHtml } from "./render";
 import { createReportSchema, importRequestSchema, mappingSchema, recordEvidenceSchema } from "./schema";
-import { IMPORT_LIMITS, PORTAL_REPORT_KEYS, type ImportMapping, type PortalReportDto, type ReportMetrics } from "./types";
+import { IMPORT_LIMITS, PORTAL_REPORT_KEYS, type ImportMapping, type PortalReportDto, type ReportMetrics, type ReportSnapshot } from "./types";
 
 const mapping: ImportMapping = {
   sourceSystem: "synthetic-cms",
@@ -300,6 +301,12 @@ describe("delivery metrics", () => {
     expect(m.downtimeSeconds).toMatchObject({ status: "PARTIAL", value: 0 });
     expect(m.downtimeSeconds.basis).toMatch(/not proof/);
   });
+  it("one play with full declared coverage is PARTIAL and the basis says coverage is not evidence of availability", () => {
+    const m = computeMetrics(base({ devices: fullCoverage(), completedPlays: 1, incidents: [] }));
+    expect(m.uptime.status).toBe("PARTIAL");
+    expect(m.uptime.basis).toMatch(/not evidence that the screen was on/);
+    expect(m.uptime.basis).not.toMatch(/with completed plays recorded/);
+  });
   it("never marks uptime KNOWN, and subtracts incident time that lies outside declared coverage only once", () => {
     const half: MetricsInput["devices"] = [{ deviceRef: "D1", intervals: [[day("2031-01-01"), day("2031-01-16")]] }];
     const outside = { from: Date.parse("2031-01-20T09:00:00Z"), to: Date.parse("2031-01-20T10:00:00Z") };
@@ -420,5 +427,25 @@ describe("report rendering", () => {
   });
   it("says the report does not measure audience", () => {
     expect(renderReportHtml(dto, "B-1")).toMatch(/does not measure viewers, impressions, reach or sales/);
+  });
+});
+
+describe("portal coverage projection", () => {
+  it("counts distinct files and distinct gaps after a re-import of the same file", () => {
+    const gap = { from: "2031-01-02T00:00:00.000Z", to: "2031-01-03T00:00:00.000Z" };
+    const out = portalCoverage({ batches: [{ fileSha256: "a", gaps: [gap] }, { fileSha256: "a", gaps: [gap] }, { fileSha256: "b", gaps: [] }], expectedDeviceCount: 1, devicesWithCoverageCount: 1 }) as { importCount: number; gaps: unknown[] };
+    expect(out.importCount).toBe(2);
+    expect(out.gaps).toEqual([gap]);
+  });
+});
+
+describe("report snapshot shape read by the B5 gate", () => {
+  it("keeps the field names hasPublishedReport reads", () => {
+    const m = computeMetrics(base({ devices: fullCoverage(), completedPlays: 1, incidents: [] }));
+    const snap: Pick<ReportSnapshot, "screen" | "wall"> = { screen: m as ReportMetrics, wall: null };
+    expect(snap.screen?.completedPlays.status).toBeDefined();
+    expect(snap.screen?.coverageRatio.status).toBeDefined();
+    const wall = summarizeWall as unknown;
+    expect(typeof wall).toBe("function");
   });
 });

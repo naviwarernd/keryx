@@ -179,7 +179,7 @@ export function computeMetrics(input: MetricsInput): ReportMetrics {
       status: "PARTIAL",
       value: round4(available / contracted),
       unit: "ratio",
-      basis: `Lower bound: declared log seconds with completed plays recorded, minus documented incident time, divided by contracted seconds. No source states that the screen was on, so this is not a measured uptime. ${unknownSeconds.value ?? 0} seconds are unknown and are not counted as available.`,
+      basis: `Declared log coverage seconds minus documented incident time, divided by contracted seconds. Logs were declared and hold at least one completed play, but declared coverage is not evidence that the screen was on during those seconds, so this is not a measured uptime. ${unknownSeconds.value ?? 0} seconds are unknown and are not counted as available.`,
     };
   }
 

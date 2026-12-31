@@ -173,11 +173,16 @@ async function authorizeMember(executor: DbExecutor, claim: MemberClaim): Promis
 }
 
 /** Customers see counts and gap intervals only; vendor system names and import file hashes stay internal. */
-function portalCoverage(raw: unknown): unknown {
-  const c = (raw ?? {}) as { batches?: Array<{ gaps?: Array<{ from: string; to: string }> }>; expectedDeviceCount?: number; devicesWithCoverageCount?: number };
+export function portalCoverage(raw: unknown): unknown {
+  const c = (raw ?? {}) as { batches?: Array<{ fileSha256?: string; gaps?: Array<{ from: string; to: string }> }>; expectedDeviceCount?: number; devicesWithCoverageCount?: number };
+  // A re-import of the same file after a mapping fix adds no delivery information: count distinct files and distinct gap intervals.
+  const batches = c.batches ?? [];
+  const files = new Set(batches.map((b, i) => b.fileSha256 ?? `batch-${i}`));
+  const gaps = new Map<string, { from: string; to: string }>();
+  for (const b of batches) for (const g of b.gaps ?? []) gaps.set(`${g.from}|${g.to}`, { from: g.from, to: g.to });
   return {
-    importCount: c.batches?.length ?? 0,
-    gaps: (c.batches ?? []).flatMap((b) => (b.gaps ?? []).map((g) => ({ from: g.from, to: g.to }))),
+    importCount: files.size,
+    gaps: [...gaps.values()],
     expectedDeviceCount: c.expectedDeviceCount ?? 0,
     devicesWithCoverageCount: c.devicesWithCoverageCount ?? 0,
   };
