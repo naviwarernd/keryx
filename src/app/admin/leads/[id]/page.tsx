@@ -7,9 +7,12 @@ import { inputClass, labelClass, linkClass, panelClass, primaryButtonClass, seco
 import { getDb } from "@/db/client";
 import { DRAFT_ROBOTS } from "@/lib/seo";
 import { AdminError } from "@/modules/admin/errors";
+import { isPilotPortalEnabled } from "@/lib/env";
 import { getLead } from "@/modules/leads/admin-service";
 import { markStuck } from "@/modules/notifications/admin-service";
 import { allowedTargets } from "@/modules/leads/transitions";
+import { startRenewalQuoteAction } from "@/app/admin/settlements/actions";
+import { SETTLEMENT_ERRORS } from "@/components/admin/settlement-text";
 import { addNoteAction, assignAction, changeStateAction, followUpAction, retryOutboxAction } from "../actions";
 
 export const metadata: Metadata = { title: "Lead", robots: DRAFT_ROBOTS };
@@ -80,10 +83,11 @@ export default async function LeadDetailPage({ params, searchParams }: { params:
     if (error instanceof AdminError && error.code === "NOT_FOUND") notFound();
     throw error;
   }
-  const { lead, notes, timeline, notifications } = detail;
+  const { lead, notes, timeline, notifications, renewal } = detail;
+  const portalOn = isPilotPortalEnabled();
   const notice = NOTICES[first(query.notice) ?? ""];
-  const errorCode = first(query.error);
-  const errorText = errorCode ? (ERRORS[errorCode] ?? "Something went wrong. Try again.") : undefined;
+  const errorCode = first(query.error) ?? first(query.serror);
+  const errorText = errorCode ? (ERRORS[errorCode] ?? SETTLEMENT_ERRORS[errorCode] ?? "Something went wrong. Try again.") : undefined;
   const fieldText = first(query.field) ? FIELD_ERRORS[first(query.field) ?? ""] : undefined;
   const targets = allowedTargets(lead.state);
   const mine = lead.assignedStaffId === staff.userId;
@@ -101,6 +105,30 @@ export default async function LeadDetailPage({ params, searchParams }: { params:
         <p role="alert" className="rounded-lg border-2 border-midnight bg-white p-3 font-semibold">
           {errorText}{errorCode === "VERSION_CONFLICT" || !fieldText ? "" : ` ${fieldText}`}
         </p>
+      ) : null}
+
+      {renewal ? (
+        <section aria-labelledby="renewal-heading" className={panelClass} data-testid="renewal-link">
+          <h2 id="renewal-heading" className="mb-3 text-xl font-bold">Renewal request</h2>
+          <p className="mb-3 max-w-2xl">This lead came from the advertiser portal as a renewal request (source portal_renewal). It is a request only. Nothing is booked, held or priced.</p>
+          <dl className="grid gap-3 sm:grid-cols-2">
+            <Field name="Original booking">
+              {portalOn ? <Link href={`/admin/bookings/${renewal.booking.id}`} className={`${linkClass} break-all`}>{renewal.booking.reference}</Link> : <span className="break-all">{renewal.booking.reference}</span>}
+              {` (${label(renewal.booking.status)})`}
+            </Field>
+            <Field name="Renewal quote">
+              {renewal.quote ? (portalOn ? <Link href={`/admin/quotes/${renewal.quote.id}`} className={`${linkClass} break-all`}>{renewal.quote.reference}</Link> : <span className="break-all">{renewal.quote.reference}</span>) : "None started"}
+              {renewal.quote ? ` (${label(renewal.quote.status)})` : ""}
+            </Field>
+          </dl>
+          {portalOn && !renewal.quote && ["NEW", "CONTACTED", "QUALIFIED"].includes(lead.state) ? (
+            <form action={startRenewalQuoteAction} className="mt-4" aria-label="Start renewal quote">
+              <input type="hidden" name="leadId" value={lead.id} />
+              <p className="mb-3 max-w-2xl text-sm">This creates a new empty draft quote for the same organization. No price, rate or date is copied from the old booking and no capacity is held. You enter everything yourself.</p>
+              <button type="submit" className={primaryButtonClass}>Start renewal quote</button>
+            </form>
+          ) : null}
+        </section>
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-2">

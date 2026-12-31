@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-31
+
+Release B, task B10 (host statements and renewal quotes). Behind `ENABLE_PILOT_PORTAL`. Synthetic fixtures only. The software approves no host share: the founder must enter the share from a signed agreement. Tax and production exclusion relies on founder-entered quote snapshots. Statements are prepared manually and nothing is transferred.
+
+### Added
+- `src/modules/settlements/`: host agreement versions (no default share), a pure statement calculator (verified screen receipts by verified date, net of refunds and credits, floor rounding, blockers), draft, approve with input hash, manual payout record, correction revisions, report reconciliation, HTML and CSV downloads.
+- `src/modules/renewals/`: staff view of renewal leads and "Start renewal quote", which creates one empty DRAFT quote with no price copy and no hold.
+- Migration `0012`: `host_agreement`, `settlement_payout`, settlement snapshot columns and a freeze trigger for approved and paid statements.
+- Admin: `/admin/settlements`, `/new`, `/[id]`, host agreements page, renewal sections on leads and bookings, a Settlements nav entry under the flag. API under `/api/v1/admin/settlements`, `/sites/:id/agreements` and `/leads/:id/renewal-quote`.
+- `docs/adr/0013`, Playwright coverage with axe, keyboard and overflow checks, screenshots `docs/screenshots/settlements-*`.
+- Not done: no host portal, no payouts or transfers, no emails to hosts, no wall owner statements.
+
+### Fixed
+- B10 review follow-up: a correction revision of a paid statement now shows the amount previously paid and the net remaining, and the manual payout is capped at the net remaining so it cannot double-pay.
+- B10 deductions (refunds and credits) now round up, so rounding never favours the host. Calculator version is `b10-2`.
+- B10 a statement with nothing left to pay stays APPROVED as its final state, with a clear message instead of a dead end.
+
 ## [0.19.0] - 2026-12-31
 
 Release B, task B9 (delivery evidence, screen log import, reports) and the B8 documents. Behind `ENABLE_PILOT_PORTAL`. Synthetic fixtures only: no authorized real log sample exists and no CMS is chosen, so B8 and B12 stay open.

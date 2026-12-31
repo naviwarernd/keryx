@@ -148,3 +148,32 @@ test("delivery admin pages and APIs are 404 with the flag off, with no side effe
     expect(result.headers()["cache-control"], route).toContain("no-store");
   }
 });
+
+test("settlement pages and APIs are 404 with the flag off, with no side effects", async ({ request, page }) => {
+  const origin = { origin: "http://127.0.0.1:3100" };
+  const id = "00000000-0000-4000-8000-000000000000";
+  for (const route of ["/admin/settlements", "/admin/settlements/new", `/admin/settlements/${id}`, `/admin/settlements/agreements/${id}`]) {
+    const response = await page.goto(route);
+    // No session: a plain 404 or the sign-in redirect, never page content.
+    expect([200, 404], route).toContain(response?.status());
+    await expect(page.getByRole("heading", { level: 1, name: /^(Settlements|New statement|Host agreements)$/ })).toHaveCount(0);
+  }
+  for (const [method, route, data] of [
+    ["get", "/api/v1/admin/settlements", undefined],
+    ["post", "/api/v1/admin/settlements", { siteId: id, period: "2024-03" }],
+    ["get", `/api/v1/admin/settlements/preview?siteId=${id}&period=2024-03`, undefined],
+    ["get", `/api/v1/admin/settlements/${id}`, undefined],
+    ["patch", `/api/v1/admin/settlements/${id}`, { expectedVersion: 1 }],
+    ["post", `/api/v1/admin/settlements/${id}/approve`, { expectedVersion: 1 }],
+    ["post", `/api/v1/admin/settlements/${id}/record-payout`, { expectedVersion: 1 }],
+    ["post", `/api/v1/admin/settlements/${id}/revision`, { reason: "x" }],
+    ["get", `/api/v1/admin/settlements/${id}/download?format=csv`, undefined],
+    ["get", `/api/v1/admin/sites/${id}/agreements`, undefined],
+    ["post", `/api/v1/admin/sites/${id}/agreements`, { shareBps: 1 }],
+    ["post", `/api/v1/admin/leads/${id}/renewal-quote`, {}],
+  ] as const) {
+    const result = await request[method](route, { data, headers: origin });
+    expect(result.status(), route).toBe(404);
+    expect(result.headers()["cache-control"], route).toContain("no-store");
+  }
+});

@@ -187,6 +187,10 @@ Behind `ENABLE_PILOT_PORTAL`. Staff record dated wall evidence (JPEG or PNG, rev
 
 **Not verified:** live Google sign-in, real Vercel Blob upload (no adapter), real malware scanning. Decisions: `docs/adr/0011`. Screenshots (synthetic): `docs/screenshots/portal-*`.
 
+### B10 host statements and renewal quotes (0.20.0)
+
+Behind `ENABLE_PILOT_PORTAL`. Staff record a host agreement per site at `/admin/settlements/agreements/[siteId]` (share in basis points from the signed agreement, **no default**), then create a monthly statement at `/admin/settlements/new`. The statement counts verified screen receipts attributed by verified date, net of refunds and credits, excluding tax, production and wall placements, with a reconciliation block and read-only delivery report status. A draft is recomputable. An admin approves a finished month (inputs frozen by a database trigger) and records a manual payout. HTML and CSV downloads are for the founder to send by hand. **Nothing is transferred by the system, hosts have no login, and no email goes to hosts.** Renewal leads show their booking on the lead and booking pages, and "Start renewal quote" creates an empty draft quote (no price copy, no hold). Migration 0012, ADR `docs/adr/0013`. Only synthetic fixtures were used. Screenshots: `docs/screenshots/settlements-*`.
+
 ### B6 creative secure storage (0.17.0)
 
 Behind `ENABLE_PILOT_PORTAL` and `CREATIVE_STORAGE_MODE` (`off` by default; `test` only in development and test; `vercel-blob` for production). Portal members request a short-lived scoped token and upload JPEG or PNG (up to 10 MB) directly to private storage. Completion verifies magic bytes, real dimensions and SHA-256, then quarantines and scans. Nothing is downloadable until VERIFIED, and without a scanner an admin must release an asset with an audited reason. Staff review at `/admin/creatives` (rights, clearance reference, approve or reject). The B5 creative gate now needs an approved, verified creative for every line, and the manual creative record is disabled when storage is on. MP4 and SVG are refused.
