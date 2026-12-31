@@ -142,7 +142,7 @@ CREATE ROLE keryx_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO keryx_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO keryx_app;
--- Release B (migrations 0002 and 0003) adds 18 tables. Run the GRANT above again after applying them.
+-- Release B (migrations 0002 and 0003) adds 18 tables, and 0006 adds payment_adjustment. Run the GRANT above again after applying them.
 -- After each migration that adds tables, run the GRANT above again, or set default privileges for the owner role:
 -- ALTER DEFAULT PRIVILEGES FOR ROLE <migration_owner> IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO keryx_app;
 ```

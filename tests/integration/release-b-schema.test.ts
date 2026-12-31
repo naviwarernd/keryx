@@ -300,9 +300,10 @@ describe("invoice and payment_record", () => {
       reference: `INV-${Math.random().toString(36).slice(2, 10)}`,
       terms_snapshot: JSON.stringify({ terms: "SYNTHETIC" }),
       tax_snapshot: JSON.stringify({ note: "SYNTHETIC" }),
+      // Must repeat the accepted quote totals of the booking (fixture quote: 1000 + 0 = 1000), enforced by invoice_totals_match_quote.
       subtotal_pesewas: 1000,
-      tax_pesewas: 150,
-      total_pesewas: 1150,
+      tax_pesewas: 0,
+      total_pesewas: 1000,
       issued_by: b.staffId,
       ...extra,
     });
@@ -312,8 +313,8 @@ describe("invoice and payment_record", () => {
     const b = await insertBookingFixture(database.pool);
     await invoiceFor(b, { reference: "INV-FIXED-1" });
     await expectPgError(invoiceFor(b, { reference: "INV-FIXED-1" }), PG.unique, "invoice_reference_key");
-    await expectPgError(invoiceFor(b, { total_pesewas: 1000 }), PG.check, "invoice_amounts_check");
-    await expectPgError(invoiceFor(b, { subtotal_pesewas: -1, total_pesewas: 149 }), PG.check, "invoice_amounts_check");
+    await expectPgError(invoiceFor(b, { total_pesewas: 1100 }), PG.check, "invoice_amounts_check");
+    await expectPgError(invoiceFor(b, { subtotal_pesewas: -1, tax_pesewas: 1001, total_pesewas: 1000 }), PG.check, "invoice_amounts_check");
     await expectPgError(invoiceFor(b, { state: "VOID" }), PG.check, "invoice_void_check");
     await expectPgError(invoiceFor(b, { state: "PAID" }), PG.check, "invoice_state_check");
   });
@@ -321,7 +322,7 @@ describe("invoice and payment_record", () => {
   it("invoice amounts never change, void is final and invoices are not deleted", async () => {
     const b = await insertBookingFixture(database.pool);
     const id = await invoiceFor(b);
-    await expectPgError(q(`UPDATE invoice SET subtotal_pesewas = 1, total_pesewas = 151 WHERE id = $1`, [id]), PG.integrity);
+    await expectPgError(q(`UPDATE invoice SET subtotal_pesewas = 1, total_pesewas = 1 WHERE id = $1`, [id]), PG.integrity);
     await expectPgError(q(`UPDATE invoice SET reference = 'INV-X' WHERE id = $1`, [id]), PG.integrity);
     await expectPgError(q(`DELETE FROM invoice WHERE id = $1`, [id]), PG.integrity);
     await q(`UPDATE invoice SET state = 'VOID', voided_at = now(), void_reason = 'SYNTHETIC issued in error', version = version + 1 WHERE id = $1`, [id]);
@@ -350,13 +351,14 @@ describe("invoice and payment_record", () => {
     await expectPgError(insertRow(database.pool, "payment_record", { ...base, amount_pesewas: 0 }), PG.check, "payment_record_amount_check");
     await expectPgError(insertRow(database.pool, "payment_record", { ...base, method: "CARD" }), PG.check, "payment_record_method_check");
     await expectPgError(insertRow(database.pool, "payment_record", { ...base, normalized_reference: "r1" }), PG.check, "payment_record_reference_check");
-    await expectPgError(insertRow(database.pool, "payment_record", { ...base, state: "VERIFIED" }), PG.check, "payment_record_verified_check");
+    await expectPgError(insertRow(database.pool, "payment_record", { ...base, state: "VERIFIED", clearance_ref: "SYNTHETIC-EVIDENCE" }), PG.check, "payment_record_verified_check");
+    await expectPgError(insertRow(database.pool, "payment_record", { ...base, state: "VERIFIED", verified_by: b.staffId, verified_at: new Date().toISOString() }), PG.check, "payment_record_clearance_check");
     await expectPgError(insertRow(database.pool, "payment_record", { ...base, state: "REJECTED" }), PG.check, "payment_record_reason_check");
     const id = await insertRow(database.pool, "payment_record", base);
     await expectPgError(q(`UPDATE payment_record SET amount_pesewas = 1 WHERE id = $1`, [id]), PG.integrity);
     await expectPgError(q(`UPDATE payment_record SET normalized_reference = 'R2' WHERE id = $1`, [id]), PG.integrity);
     await expectPgError(q(`DELETE FROM payment_record WHERE id = $1`, [id]), PG.integrity);
-    await q(`UPDATE payment_record SET state = 'VERIFIED', verified_by = $2, verified_at = now(), version = version + 1 WHERE id = $1`, [id, b.staffId]);
+    await q(`UPDATE payment_record SET state = 'VERIFIED', verified_by = $2, verified_at = now(), clearance_ref = 'SYNTHETIC-EVIDENCE', version = version + 1 WHERE id = $1`, [id, b.staffId]);
     await expectPgError(q(`DELETE FROM invoice WHERE id = $1`, [invoiceId]), PG.integrity);
   });
 });

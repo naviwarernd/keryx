@@ -103,7 +103,7 @@ export default async function QuoteDetailPage({ params, searchParams }: { params
               <li key={l.id}>{l.bookedQuantity} unit(s) {l.unitKeys.join(", ")} · {l.startDate} to {l.endDate} · {formatGhs(l.amountPesewas)}</li>
             ))}
           </ul>
-          <p className="mt-2 text-sm">Invoices and payments are handled in a later release. None exists for this booking.</p>
+          <p className="mt-2 text-sm">One invoice was issued when this booking was confirmed. No payment provider is connected: payments are recorded and verified by an admin.</p>
         </section>
       ) : null}
 
