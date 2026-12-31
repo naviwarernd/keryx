@@ -1,3 +1,4 @@
+import type { InvoiceDto } from "@/modules/billing/types";
 import type { QuoteDetail } from "@/modules/quotes/types";
 
 export type BookingLineDto = {
@@ -32,8 +33,8 @@ export type BookingDto = {
   lines: BookingLineDto[];
 };
 
-/** Result of a confirm: the booking and the (now ACCEPTED) quote. No invoice exists yet: invoices are B5. */
-export type ConfirmResult = { booking: BookingDto; quote: QuoteDetail };
+/** Result of a confirm: the booking, the (now ACCEPTED) quote and the one invoice issued in the same transaction (B5). */
+export type ConfirmResult = { booking: BookingDto; quote: QuoteDetail; invoice: InvoiceDto };
 
 export type Replayable<T> = { data: T; replayed: boolean };
 

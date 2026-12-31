@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-31
+
+Release B, task B5 (booking and invoice admin). Behind `ENABLE_PILOT_PORTAL` (development, test and preview only). No payment provider, no money movement, no creatives, reports or portal pages yet.
+
+### Added
+- Billing: one invoice issued in the same transaction as the booking at confirm, payments reported then verified by a separate admin command with cleared-funds evidence, rejection and reversal, refunds and credits, invoice void and reissue, and a derived payment status (migration `0006_release_b_billing`, which also enforces the `payment_record` state machine in the database).
+- Booking lifecycle: state machine, scheduling gates with blocker lists, creative and report ports that block by default with audited manual records, schedule readiness, explicit activation, completion after the end date, cancellation with range splitting, and incidents that block new commitments (migration `0007_release_b_booking_ops`).
+- Staff pages `/admin/bookings`, `/admin/bookings/[id]` and `/admin/incidents` with server actions, and an Operations section on the overview with two real counters (payments awaiting verification, open incidents). "Bookings" and "Incidents" nav entries only with the flag on.
+- Playwright specs for the full flow, axe, keyboard and overflow, a flag-off check for every page and route, and synthetic screenshots under `docs/screenshots/`.
+- `docs/adr/0009`.
+
+### Changed
+- Cancellation locks the issued invoice unconditionally, so it serializes with a concurrent payment report. Cancelling with `NO_REFUND_DUE` while verified funds are held now needs `retainFundsAcknowledged: true` (checkbox on the booking page) and the audit event records the retained net. Verifying a reported payment on a cancelled booking is refused; rejecting it is still allowed.
+- The quote page links to its booking and describes the invoice that confirm now issues.
+
+### Known gaps
+- Operations counters for holds due and approvals expiring are deferred.
+- Separation of duties between recording and verifying is by command and explicit confirmation, not by a second person (one ADMIN role exists).
+- Settlement editing after APPROVED or PAID stays open until B10.
+
 ## [0.15.0] - 2026-12-31
 
 Release B, task B4 (quote and reservation engine). Behind `ENABLE_PILOT_PORTAL` (development, test and preview only). No invoices, payments, creatives or portal pages yet.

@@ -1,0 +1,525 @@
+import { randomUUID } from "node:crypto";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requirePortalFlag } from "@/app/admin/organizations/guard";
+import { requirePageStaff } from "@/app/admin/staff";
+import { BOOKING_ERRORS, BOOKING_NOTICES, BOOKING_STATUS_WORDS, FINANCIAL_WORDS, PAYMENT_STATE_WORDS, PAYMENT_STATUS_WORDS, TARGET_WORDS } from "@/components/admin/booking-text";
+import { formatDateTime } from "@/components/admin/format";
+import { fieldList, formatGhs } from "@/components/admin/quote-text";
+import { inputClass, labelClass, linkClass, panelClass, primaryButtonClass, secondaryButtonClass } from "@/components/admin/styles";
+import { getDb } from "@/db/client";
+import { DRAFT_ROBOTS } from "@/lib/seo";
+import { AdminError } from "@/modules/admin/errors";
+import { getBookingOperations } from "@/modules/bookings/operations";
+import { getBookingDetail, getBookingTimeline } from "@/modules/bookings/service";
+import {
+  activateBookingAction,
+  cancelBookingAction,
+  completeBookingAction,
+  creativeRecordAction,
+  openIncidentAction,
+  recordAdjustmentAction,
+  recordPaymentAction,
+  recordScheduleAction,
+  reissueInvoiceAction,
+  rejectPaymentAction,
+  reportExceptionAction,
+  resolveIncidentAction,
+  reversePaymentAction,
+  scheduleBookingAction,
+  verifyPaymentAction,
+  voidInvoiceAction,
+} from "../actions";
+
+export const metadata: Metadata = { title: "Booking", robots: DRAFT_ROBOTS };
+export const dynamic = "force-dynamic";
+
+const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+const nowLocalInput = () => new Date().toISOString().slice(0, 16);
+
+export default async function BookingDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  requirePortalFlag();
+  const staff = await requirePageStaff();
+  const { id } = await params;
+  const query = await searchParams;
+  const db = getDb();
+  let detail: Awaited<ReturnType<typeof getBookingDetail>>;
+  let ops: Awaited<ReturnType<typeof getBookingOperations>>;
+  let timeline: Awaited<ReturnType<typeof getBookingTimeline>>;
+  try {
+    detail = await getBookingDetail(db, staff, id);
+    ops = await getBookingOperations(db, staff, id);
+    timeline = await getBookingTimeline(db, staff, id);
+  } catch (error) {
+    if (error instanceof AdminError && error.code === "NOT_FOUND") notFound();
+    throw error;
+  }
+  const { booking, invoices, payment } = detail;
+  const issued = invoices.find((i) => i.invoice.state === "ISSUED") ?? null;
+  const notice = BOOKING_NOTICES[first(query.notice) ?? ""];
+  const code = first(query.error);
+  const fields = fieldList(query.fields);
+  const status = booking.status;
+  const open = status === "CONFIRMED" || status === "SCHEDULED" || status === "LIVE";
+  const keys = { schedule: randomUUID(), creative: randomUUID(), report: randomUUID(), step: randomUUID(), cancel: randomUUID() };
+  const target = (t: string) => ops.transitions.find((x) => x.target === t);
+  const cancelOffered = Boolean(target("CANCELLED"));
+  const placements = [...new Map(booking.lines.map((l) => [l.placementId, l])).values()];
+  const hidden = (
+    <>
+      <input type="hidden" name="bookingId" value={booking.id} />
+      <input type="hidden" name="expectedVersion" value={booking.version} />
+    </>
+  );
+  const bookingOnly = <input type="hidden" name="bookingId" value={booking.id} />;
+  const blockerList = (t: string) => {
+    const blockers = target(t)?.blockers ?? [];
+    return blockers.length ? (
+      <ul className="mt-2 list-disc pl-5" data-testid={`blockers-${t}`}>
+        {blockers.map((b) => <li key={b.code}><span className="font-semibold">{b.code.toLowerCase().replaceAll("_", " ")}</span>: {b.message}</li>)}
+      </ul>
+    ) : null;
+  };
+
+  return (
+    <div className="space-y-6">
+      <p><Link href="/admin/bookings" className={linkClass}>Back to bookings</Link></p>
+      <div>
+        <h1 className="break-all text-3xl font-bold sm:text-4xl" data-testid="booking-heading">{booking.reference}</h1>
+        <p className="mt-1" data-testid="booking-status">
+          {BOOKING_STATUS_WORDS[status] ?? status} · <Link href={`/admin/organizations/${booking.organizationId}`} className={`${linkClass} break-words`}>{booking.organizationName}</Link> · quote{" "}
+          <Link href={`/admin/quotes/${booking.quoteId}`} className={`${linkClass} break-all`}>{booking.quoteReference}</Link>
+        </p>
+        <p className="mt-1">Dates {booking.startDate} to {booking.endDate} (end exclusive, Accra time) · confirmed {formatDateTime(booking.confirmedAt)}</p>
+      </div>
+      {ops.blocked ? (
+        <p role="status" data-testid="blocked-banner" className="rounded-lg border-2 border-midnight bg-white p-3 font-semibold">
+          Blocked: an open incident affects a placement of this live booking. Resolve it below. This is derived from the incident and is not a stored state.
+        </p>
+      ) : null}
+      {notice ? <p role="status" data-testid="booking-notice" className="rounded-lg border-2 border-teal bg-white p-3 font-semibold">{notice}</p> : null}
+      {code ? (
+        <p role="alert" data-testid="booking-error" className="rounded-lg border-2 border-midnight bg-white p-3 font-semibold">
+          {BOOKING_ERRORS[code] ?? "Something went wrong. Try again."}
+          {fields.length ? ` Check: ${fields.join("; ")}.` : ""}
+        </p>
+      ) : null}
+
+      {open ? (
+        <section aria-labelledby="next-heading" className={panelClass} data-testid="next-step">
+          <h2 id="next-heading" className="mb-2 text-xl font-bold">Next step</h2>
+          {status === "CONFIRMED" ? (
+            <>
+              <p>Scheduling needs the invoice fully paid by verified payments, creative approval, an eligible placement with no open incident, and a recorded schedule.</p>
+              {blockerList("SCHEDULED")}
+              {target("SCHEDULED")?.blockers.length === 0 ? (
+                <form action={scheduleBookingAction} className="mt-3" aria-label="Schedule booking">
+                  {hidden}
+                  <input type="hidden" name="idempotencyKey" value={keys.step} />
+                  <button type="submit" className={primaryButtonClass}>{TARGET_WORDS.SCHEDULED}</button>
+                </form>
+              ) : null}
+            </>
+          ) : null}
+          {status === "SCHEDULED" ? (
+            <>
+              <p>Going live is never automatic. Record the actual activation time and the evidence you saw, within the contracted dates.</p>
+              {blockerList("LIVE")}
+              {target("LIVE")?.blockers.length === 0 ? (
+                <form action={activateBookingAction} className="mt-3 grid max-w-3xl gap-4 sm:grid-cols-2" aria-label="Confirm activation">
+                  {hidden}
+                  <input type="hidden" name="idempotencyKey" value={keys.step} />
+                  <div className="min-w-0">
+                    <label htmlFor="a-at" className={labelClass}>Activated at (Accra time)</label>
+                    <input id="a-at" name="activatedAt" type="datetime-local" defaultValue={nowLocalInput()} className={inputClass} />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="a-note" className={labelClass}>Evidence note</label>
+                    <input id="a-note" name="evidenceNote" maxLength={1000} className={inputClass} />
+                  </div>
+                  <div className="sm:col-span-2"><button type="submit" className={primaryButtonClass}>{TARGET_WORDS.LIVE}</button></div>
+                </form>
+              ) : null}
+            </>
+          ) : null}
+          {status === "LIVE" ? (
+            <>
+              <p>Completion needs the end date to have passed and the report or evidence gate to be met.</p>
+              {blockerList("COMPLETED")}
+              {target("COMPLETED")?.blockers.length === 0 ? (
+                <form action={completeBookingAction} className="mt-3" aria-label="Complete booking">
+                  {hidden}
+                  <input type="hidden" name="idempotencyKey" value={keys.step} />
+                  <button type="submit" className={primaryButtonClass}>{TARGET_WORDS.COMPLETED}</button>
+                </form>
+              ) : null}
+            </>
+          ) : null}
+        </section>
+      ) : null}
+
+      <section aria-labelledby="gates-heading" className={panelClass}>
+        <h2 id="gates-heading" className="mb-2 text-xl font-bold">Gates and schedule</h2>
+        <ul className="list-disc space-y-1 pl-5">
+          <li data-testid="gate-creative"><strong>Creative:</strong> {ops.creative.message}</li>
+          <li data-testid="gate-report"><strong>Report and evidence:</strong> {ops.reportEvidence.message}</li>
+          {ops.activation ? <li data-testid="activation-record"><strong>Activation:</strong> confirmed {formatDateTime(ops.activation.activatedAt)}. Evidence note: {ops.activation.evidenceNote}</li> : null}
+        </ul>
+        {open && !ops.creative.approved ? (
+          <form action={creativeRecordAction} className="mt-4 max-w-xl space-y-3" aria-label="Record creative approval manually">
+            {hidden}
+            <input type="hidden" name="idempotencyKey" value={keys.creative} />
+            <p className="text-sm">The creative module does not exist yet. Record that you reviewed and approved the creative yourself. The record is permanent and audited.</p>
+            <div>
+              <label htmlFor="g-creative" className={labelClass}>Reason (required)</label>
+              <input id="g-creative" name="reason" maxLength={500} className={inputClass} />
+            </div>
+            <button type="submit" className={secondaryButtonClass}>Record creative approved (manual)</button>
+          </form>
+        ) : null}
+        {open && !ops.reportEvidence.approved ? (
+          <form action={reportExceptionAction} className="mt-4 max-w-xl space-y-3" aria-label="Record report exception">
+            {hidden}
+            <input type="hidden" name="idempotencyKey" value={keys.report} />
+            <p className="text-sm">Reports and evidence do not exist yet. An exception lets completion proceed. It needs a reason and is audited.</p>
+            <div>
+              <label htmlFor="g-report" className={labelClass}>Reason (required)</label>
+              <input id="g-report" name="reason" maxLength={500} className={inputClass} />
+            </div>
+            <button type="submit" className={secondaryButtonClass}>Record report exception</button>
+          </form>
+        ) : null}
+
+        <h3 className="mb-2 mt-6 text-lg font-bold">Schedule readiness</h3>
+        {ops.schedule ? (
+          <p data-testid="schedule-summary" className="mb-3 break-words">
+            Window: {ops.schedule.operatingWindow}. {ops.schedule.loopDescription ? `Loop: ${ops.schedule.loopDescription}. ` : ""}Device or playlist: {ops.schedule.deviceReference}.
+          </p>
+        ) : (
+          <p data-testid="schedule-empty" className="mb-3">No schedule readiness is recorded yet.</p>
+        )}
+        {status === "CONFIRMED" || status === "SCHEDULED" ? (
+          <form action={recordScheduleAction} className="grid max-w-3xl gap-4 sm:grid-cols-2" aria-label="Schedule readiness">
+            {hidden}
+            <input type="hidden" name="idempotencyKey" value={keys.schedule} />
+            <div className="min-w-0">
+              <label htmlFor="s-window" className={labelClass}>Agreed operating window</label>
+              <input id="s-window" name="operatingWindow" maxLength={300} defaultValue={ops.schedule?.operatingWindow ?? ""} className={inputClass} />
+            </div>
+            <div className="min-w-0">
+              <label htmlFor="s-device" className={labelClass}>Device or playlist reference</label>
+              <input id="s-device" name="deviceReference" maxLength={300} defaultValue={ops.schedule?.deviceReference ?? ""} className={inputClass} />
+            </div>
+            <div className="min-w-0 sm:col-span-2">
+              <label htmlFor="s-loop" className={labelClass}>Loop description (optional)</label>
+              <input id="s-loop" name="loopDescription" maxLength={500} defaultValue={ops.schedule?.loopDescription ?? ""} className={inputClass} />
+            </div>
+            <div className="sm:col-span-2"><button type="submit" className={secondaryButtonClass}>Save schedule readiness</button></div>
+          </form>
+        ) : null}
+      </section>
+
+      <section aria-labelledby="invoice-heading" className={panelClass} data-testid="invoice-panel">
+        <h2 id="invoice-heading" className="mb-2 text-xl font-bold">Invoice and payments</h2>
+        {payment ? (
+          <p data-testid="payment-status" className="mb-3">
+            Status <strong>{PAYMENT_STATUS_WORDS[payment.status] ?? payment.status}</strong>{payment.overpaid ? ` (overpaid by ${formatGhs(payment.overpaidByPesewas)})` : ""} · total {formatGhs(payment.totalPesewas)} · verified {formatGhs(payment.verifiedPesewas)} · refunds and credits {formatGhs(payment.adjustedPesewas)} · outstanding {formatGhs(payment.outstandingPesewas)} · {payment.awaitingVerification} awaiting verification
+          </p>
+        ) : (
+          <p data-testid="no-invoice" className="mb-3">There is no issued invoice for this booking.</p>
+        )}
+        <p className="mb-4 max-w-2xl text-sm">Status is worked out from verified payments only. A reported payment or a screenshot never counts. No payment provider is connected and Keryx moves no money.</p>
+
+        {invoices.map((bill, n) => (
+          <div key={bill.invoice.id} className="mb-6 space-y-3 border-t border-midnight/15 pt-4" data-testid={`invoice-${bill.invoice.state}`}>
+            <h3 className="text-lg font-bold">
+              <span className="break-all">{bill.invoice.reference}</span> · {bill.invoice.state === "VOID" ? "Void" : "Issued"} · {formatGhs(bill.invoice.totalPesewas)}
+            </h3>
+            <p className="break-words text-sm">
+              Subtotal {formatGhs(bill.invoice.subtotalPesewas)} + tax {formatGhs(bill.invoice.taxPesewas)} (copied from the accepted quote, entered by you) · issued {formatDateTime(bill.invoice.issuedAt)}
+              {bill.invoice.voidReason ? ` · voided ${formatDateTime(bill.invoice.voidedAt)}: ${bill.invoice.voidReason}` : ""}
+            </p>
+            {bill.payments.length === 0 ? <p>No payments recorded.</p> : (
+              <ul className="divide-y divide-midnight/15" data-testid="payment-list">
+                {bill.payments.map((p, i) => (
+                  <li key={p.id} className="space-y-2 py-3" data-testid={`payment-${p.state}`}>
+                    <p className="break-words font-semibold">
+                      {formatGhs(p.amountPesewas)} {p.currency} · {p.method} {p.provider} · {PAYMENT_STATE_WORDS[p.state] ?? p.state}
+                    </p>
+                    <p className="break-all text-sm">Reference {p.reference} · reported {formatDateTime(p.reportedAt)}{p.clearanceRef ? ` · cleared-funds evidence ${p.clearanceRef}` : ""}{p.decisionReason ? ` · reason: ${p.decisionReason}` : ""}</p>
+                    {p.state === "REPORTED" && open ? (
+                      <div className="grid gap-4 lg:grid-cols-2">
+                        <form action={verifyPaymentAction} className="space-y-3 rounded border border-midnight/20 p-3" aria-label={`Verify payment ${n}-${i + 1}`}>
+                          {bookingOnly}
+                          <input type="hidden" name="paymentId" value={p.id} />
+                          <input type="hidden" name="expectedVersion" value={p.version} />
+                          <div>
+                            <label htmlFor={`v-${n}-${i}-ref`} className={labelClass}>Cleared-funds evidence reference</label>
+                            <input id={`v-${n}-${i}-ref`} name="clearanceRef" maxLength={200} className={inputClass} />
+                          </div>
+                          <div className="flex items-start gap-2">
+                            <input id={`v-${n}-${i}-ok`} name="confirmClearedFunds" type="checkbox" className="mt-1 h-5 w-5" />
+                            <label htmlFor={`v-${n}-${i}-ok`} className="font-semibold">I saw these funds as cleared in the bank or mobile money record. A screenshot is not enough.</label>
+                          </div>
+                          <button type="submit" className={primaryButtonClass}>Verify payment</button>
+                        </form>
+                        <form action={rejectPaymentAction} className="space-y-3 rounded border border-midnight/20 p-3" aria-label={`Reject payment ${n}-${i + 1}`}>
+                          {bookingOnly}
+                          <input type="hidden" name="paymentId" value={p.id} />
+                          <input type="hidden" name="expectedVersion" value={p.version} />
+                          <div>
+                            <label htmlFor={`r-${n}-${i}-reason`} className={labelClass}>Reason for rejecting</label>
+                            <input id={`r-${n}-${i}-reason`} name="reason" maxLength={500} className={inputClass} />
+                          </div>
+                          <button type="submit" className={secondaryButtonClass}>Reject payment</button>
+                        </form>
+                      </div>
+                    ) : null}
+                    {p.state === "VERIFIED" ? (
+                      <div className="grid gap-4 lg:grid-cols-2">
+                        <form action={reversePaymentAction} className="space-y-3 rounded border border-midnight/20 p-3" aria-label={`Reverse payment ${n}-${i + 1}`}>
+                          {bookingOnly}
+                          <input type="hidden" name="paymentId" value={p.id} />
+                          <input type="hidden" name="expectedVersion" value={p.version} />
+                          <div>
+                            <label htmlFor={`x-${n}-${i}-reason`} className={labelClass}>Reason for reversing</label>
+                            <input id={`x-${n}-${i}-reason`} name="reason" maxLength={500} className={inputClass} />
+                          </div>
+                          <button type="submit" className={secondaryButtonClass}>Reverse payment</button>
+                        </form>
+                        <form action={recordAdjustmentAction} className="space-y-3 rounded border border-midnight/20 p-3" aria-label={`Record refund or credit ${n}-${i + 1}`}>
+                          {bookingOnly}
+                          <input type="hidden" name="invoiceId" value={bill.invoice.id} />
+                          <input type="hidden" name="paymentId" value={p.id} />
+                          <input type="hidden" name="expectedPaymentVersion" value={p.version} />
+                          <div>
+                            <label htmlFor={`j-${n}-${i}-kind`} className={labelClass}>Kind</label>
+                            <select id={`j-${n}-${i}-kind`} name="kind" className={inputClass} defaultValue="REFUND">
+                              <option value="REFUND">Refund</option>
+                              <option value="CREDIT">Credit</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor={`j-${n}-${i}-amt`} className={labelClass}>Amount in pesewas</label>
+                            <input id={`j-${n}-${i}-amt`} name="amountPesewas" inputMode="numeric" className={inputClass} />
+                          </div>
+                          <div>
+                            <label htmlFor={`j-${n}-${i}-reason`} className={labelClass}>Reason</label>
+                            <input id={`j-${n}-${i}-reason`} name="reason" maxLength={500} className={inputClass} />
+                          </div>
+                          <div>
+                            <label htmlFor={`j-${n}-${i}-ref`} className={labelClass}>External reference (optional)</label>
+                            <input id={`j-${n}-${i}-ref`} name="externalRef" maxLength={160} className={inputClass} />
+                          </div>
+                          <button type="submit" className={secondaryButtonClass}>Record refund or credit</button>
+                        </form>
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {bill.adjustments.length ? (
+              <ul className="list-disc pl-5 text-sm" data-testid="adjustment-list">
+                {bill.adjustments.map((a) => <li key={a.id}>{a.kind.toLowerCase()} {formatGhs(a.amountPesewas)} {a.currency} · {formatDateTime(a.createdAt)} · {a.reason}</li>)}
+              </ul>
+            ) : null}
+            {bill.invoice.state === "ISSUED" && open ? (
+              <>
+                <form action={recordPaymentAction} className="grid max-w-3xl gap-4 sm:grid-cols-2" aria-label="Record payment">
+                  {bookingOnly}
+                  <input type="hidden" name="invoiceId" value={bill.invoice.id} />
+                  <h4 className="text-lg font-bold sm:col-span-2">Record a reported payment</h4>
+                  <div className="min-w-0">
+                    <label htmlFor="p-method" className={labelClass}>Method</label>
+                    <select id="p-method" name="method" className={inputClass} defaultValue="MOMO">
+                      <option value="MOMO">Mobile money</option>
+                      <option value="BANK">Bank transfer</option>
+                    </select>
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="p-provider" className={labelClass}>Bank or mobile money network</label>
+                    <input id="p-provider" name="provider" maxLength={80} className={inputClass} />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="p-ref" className={labelClass}>Payment reference</label>
+                    <input id="p-ref" name="reference" maxLength={120} autoComplete="off" className={inputClass} />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="p-amount" className={labelClass}>Amount in pesewas</label>
+                    <input id="p-amount" name="amountPesewas" inputMode="numeric" className={inputClass} />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="p-currency" className={labelClass}>Currency</label>
+                    <input id="p-currency" name="currency" maxLength={8} defaultValue={bill.invoice.currency} className={inputClass} />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="p-at" className={labelClass}>Reported at (Accra time)</label>
+                    <input id="p-at" name="reportedAt" type="datetime-local" defaultValue={nowLocalInput()} className={inputClass} />
+                  </div>
+                  <div className="sm:col-span-2"><button type="submit" className={primaryButtonClass}>Record payment</button></div>
+                </form>
+                <form action={voidInvoiceAction} className="max-w-xl space-y-3" aria-label="Void invoice">
+                  {bookingOnly}
+                  <input type="hidden" name="invoiceId" value={bill.invoice.id} />
+                  <input type="hidden" name="expectedVersion" value={bill.invoice.version} />
+                  <h4 className="text-lg font-bold">Void this invoice</h4>
+                  <p className="text-sm">Possible only while no reported or verified payment remains and the booking is still confirmed. The invoice is kept as void.</p>
+                  <div>
+                    <label htmlFor="void-reason" className={labelClass}>Reason (required)</label>
+                    <input id="void-reason" name="reason" maxLength={500} className={inputClass} />
+                  </div>
+                  <button type="submit" className={secondaryButtonClass}>Void invoice</button>
+                </form>
+              </>
+            ) : null}
+          </div>
+        ))}
+        {!issued && invoices.length > 0 && open ? (
+          <form action={reissueInvoiceAction} className="max-w-xl space-y-3" aria-label="Reissue invoice">
+            {bookingOnly}
+            <p className="text-sm">Issues a new invoice from the accepted quote totals. Nothing is recalculated.</p>
+            <div>
+              <label htmlFor="re-reason" className={labelClass}>Reason (required)</label>
+              <input id="re-reason" name="reason" maxLength={500} className={inputClass} />
+            </div>
+            <button type="submit" className={secondaryButtonClass}>Reissue invoice</button>
+          </form>
+        ) : null}
+      </section>
+
+      <section aria-labelledby="lines-heading" className={panelClass}>
+        <h2 id="lines-heading" className="mb-3 text-xl font-bold">Booked lines</h2>
+        <ul className="list-disc pl-5">
+          {booking.lines.map((l) => (
+            <li key={l.id} className="break-words">{l.bookedQuantity} unit(s) {l.unitKeys.join(", ")} · {l.startDate} to {l.endDate} · {formatGhs(l.amountPesewas)}</li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="incidents-heading" className={panelClass}>
+        <h2 id="incidents-heading" className="mb-3 text-xl font-bold">Incidents on these placements</h2>
+        {ops.incidents.length === 0 ? <p data-testid="no-incidents">No incidents recorded.</p> : (
+          <ul className="divide-y divide-midnight/15" data-testid="incident-list">
+            {ops.incidents.map((inc, i) => (
+              <li key={inc.id} className="space-y-2 py-3">
+                <p className="break-words font-semibold">{inc.state === "OPEN" ? "Open" : "Resolved"} · opened {formatDateTime(inc.openedAt)}</p>
+                <p className="break-words text-sm">Cause: {inc.cause}{inc.response ? ` · Response: ${inc.response}` : ""}{inc.makegoodDecision ? ` · Make-good: ${inc.makegoodDecision.toLowerCase()}` : ""}</p>
+                {inc.state === "OPEN" ? (
+                  <form action={resolveIncidentAction} className="grid max-w-3xl gap-4 sm:grid-cols-2" aria-label={`Resolve incident ${i + 1}`}>
+                    {bookingOnly}
+                    <input type="hidden" name="incidentId" value={inc.id} />
+                    <input type="hidden" name="expectedVersion" value={inc.version} />
+                    <div className="min-w-0">
+                      <label htmlFor={`i-${i}-resp`} className={labelClass}>Response taken</label>
+                      <input id={`i-${i}-resp`} name="response" maxLength={1000} className={inputClass} />
+                    </div>
+                    <div className="min-w-0">
+                      <label htmlFor={`i-${i}-mg`} className={labelClass}>Make-good decision</label>
+                      <select id={`i-${i}-mg`} name="makegoodDecision" className={inputClass} defaultValue="NONE">
+                        <option value="NONE">None</option>
+                        <option value="MAKEGOOD">Make-good</option>
+                        <option value="CREDIT">Credit</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2"><button type="submit" className={secondaryButtonClass}>Resolve incident</button></div>
+                  </form>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {open ? (
+          <form action={openIncidentAction} className="mt-4 grid max-w-3xl gap-4 sm:grid-cols-2" aria-label="Open incident">
+            {bookingOnly}
+            <h3 className="text-lg font-bold sm:col-span-2">Open an incident</h3>
+            <p className="text-sm sm:col-span-2">An open incident blocks new holds, scheduling and activation on the placement, and marks live bookings as blocked until it is resolved.</p>
+            <div className="min-w-0">
+              <label htmlFor="inc-placement" className={labelClass}>Placement</label>
+              <select id="inc-placement" name="placementId" className={inputClass}>
+                {placements.map((l) => <option key={l.placementId} value={l.placementId}>{l.unitKeys.join(", ")} (placement {l.placementId.slice(0, 8)})</option>)}
+              </select>
+            </div>
+            <div className="min-w-0">
+              <label htmlFor="inc-cause" className={labelClass}>Cause</label>
+              <input id="inc-cause" name="cause" maxLength={1000} className={inputClass} />
+            </div>
+            <div className="min-w-0">
+              <label htmlFor="inc-from" className={labelClass}>Affected from (optional)</label>
+              <input id="inc-from" name="affectedFrom" type="datetime-local" className={inputClass} />
+            </div>
+            <div className="min-w-0">
+              <label htmlFor="inc-to" className={labelClass}>Affected until (optional)</label>
+              <input id="inc-to" name="affectedTo" type="datetime-local" className={inputClass} />
+            </div>
+            <div className="min-w-0 sm:col-span-2">
+              <label htmlFor="inc-response" className={labelClass}>Response so far (optional)</label>
+              <input id="inc-response" name="response" maxLength={1000} className={inputClass} />
+            </div>
+            <div className="sm:col-span-2"><button type="submit" className={secondaryButtonClass}>Open incident</button></div>
+          </form>
+        ) : null}
+      </section>
+
+      {cancelOffered ? (
+        <section aria-labelledby="cancel-heading" className={panelClass}>
+          <h2 id="cancel-heading" className="mb-2 text-xl font-bold">Cancel booking</h2>
+          <p className="mb-3 max-w-2xl">Releases only future reserved dates, from tomorrow (Accra time). Dates already delivered or elapsed stay committed. Record how money is handled; Keryx moves none. Refunds and credits are recorded on the payment above.</p>
+          <form action={cancelBookingAction} className="grid max-w-3xl gap-4 sm:grid-cols-2" aria-label="Cancel booking">
+            {hidden}
+            <input type="hidden" name="idempotencyKey" value={keys.cancel} />
+            <div className="min-w-0">
+              <label htmlFor="cx-fin" className={labelClass}>Financial handling</label>
+              <select id="cx-fin" name="financialHandling" className={inputClass} defaultValue="NO_REFUND_DUE">
+                {Object.entries(FINANCIAL_WORDS).map(([value, word]) => <option key={value} value={value}>{word}</option>)}
+              </select>
+            </div>
+            <div className="min-w-0">
+              <label htmlFor="cx-amt" className={labelClass}>Amount in pesewas (refund or credit only)</label>
+              <input id="cx-amt" name="amountPesewas" inputMode="numeric" className={inputClass} />
+            </div>
+            <div className="min-w-0 sm:col-span-2">
+              <label htmlFor="cx-reason" className={labelClass}>Reason (required)</label>
+              <input id="cx-reason" name="reason" maxLength={500} className={inputClass} />
+            </div>
+            <div className="min-w-0 sm:col-span-2">
+              <label htmlFor="cx-retain" className="flex items-start gap-2">
+                <input id="cx-retain" type="checkbox" name="retainFundsAcknowledged" className="mt-1" />
+                <span>No refund is due even though verified payments are held (required when handling is &quot;no refund due&quot; and money is held)</span>
+              </label>
+            </div>
+            <div className="sm:col-span-2"><button type="submit" className={secondaryButtonClass}>{TARGET_WORDS.CANCELLED}</button></div>
+          </form>
+        </section>
+      ) : null}
+
+      {ops.cancellation ? (
+        <section aria-labelledby="cancelled-heading" className={panelClass} data-testid="cancellation-record">
+          <h2 id="cancelled-heading" className="mb-2 text-xl font-bold">Cancellation</h2>
+          <p className="break-words">
+            {FINANCIAL_WORDS[ops.cancellation.financialHandling] ?? ops.cancellation.financialHandling}
+            {ops.cancellation.amountPesewas ? ` ${formatGhs(ops.cancellation.amountPesewas)}` : ""} · reason: {ops.cancellation.reason}
+          </p>
+          <p data-testid="cancellation-release" className="mt-1">
+            Dates released from {ops.cancellation.releaseFrom}: {ops.cancellation.releasedReservations} reservation(s) released, {ops.cancellation.keptReservations} kept committed. History is kept.
+          </p>
+        </section>
+      ) : null}
+
+      <section aria-labelledby="timeline-heading" className={panelClass}>
+        <h2 id="timeline-heading" className="mb-3 text-xl font-bold">Audit timeline</h2>
+        {timeline.length === 0 ? <p>No events yet.</p> : (
+          <ol className="divide-y divide-midnight/15" data-testid="timeline">
+            {timeline.map((e) => (
+              <li key={e.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
+                <span className="break-all font-semibold">{e.action}</span>
+                <span className="text-sm">{formatDateTime(e.occurredAt)} · {e.actorType.toLowerCase()}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    </div>
+  );
+}

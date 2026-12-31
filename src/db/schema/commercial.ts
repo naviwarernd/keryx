@@ -32,6 +32,7 @@ export const BOOKING_STATUSES = ["CONFIRMED", "SCHEDULED", "LIVE", "COMPLETED", 
 export const INVOICE_STATES = ["ISSUED", "VOID"] as const;
 export const PAYMENT_METHODS = ["BANK", "MOMO"] as const;
 export const PAYMENT_STATES = ["REPORTED", "VERIFIED", "REJECTED", "REVERSED"] as const;
+export const ADJUSTMENT_KINDS = ["REFUND", "CREDIT"] as const;
 
 const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 const pesewas = (name: string) => bigint(name, { mode: "number" });
@@ -260,6 +261,8 @@ export const invoice = pgTable(
   (t) => [
     uniqueIndex("invoice_reference_key").on(t.reference),
     index("invoice_booking_idx").on(t.bookingId),
+    // B5: at most one live invoice per booking. A VOID invoice may be followed by a reissue.
+    uniqueIndex("invoice_booking_issued_key").on(t.bookingId).where(sql`${t.state} = 'ISSUED'`),
     check("invoice_state_check", sql`${t.state} in (${inList(INVOICE_STATES)})`),
     check("invoice_currency_check", sql`${t.currency} = 'GHS'`),
     check("invoice_amounts_check", sql`${t.subtotalPesewas} >= 0 and ${t.taxPesewas} >= 0 and ${t.totalPesewas} = ${t.subtotalPesewas} + ${t.taxPesewas}`),
@@ -292,6 +295,10 @@ export const paymentRecord = pgTable(
     verifiedBy: text("verified_by").references(() => staff.userId, { onDelete: "restrict" }),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     decisionReason: text("decision_reason"),
+    // B5: reference text of the cleared-funds evidence (for example a statement line or mobile money confirmation id). Required to verify.
+    clearanceRef: text("clearance_ref"),
+    reversedBy: text("reversed_by").references(() => staff.userId, { onDelete: "restrict" }),
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
     state: text("state", { enum: PAYMENT_STATES }).notNull().default("REPORTED"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -315,5 +322,45 @@ export const paymentRecord = pgTable(
       sql`${t.state} not in ('REJECTED', 'REVERSED') or (${t.decisionReason} is not null and char_length(btrim(${t.decisionReason})) > 0)`,
     ),
     check("payment_record_version_check", sql`${t.version} >= 1`),
+    check(
+      "payment_record_clearance_check",
+      sql`${t.state} not in ('VERIFIED', 'REVERSED') or (${t.clearanceRef} is not null and char_length(btrim(${t.clearanceRef})) > 0)`,
+    ),
+    check("payment_record_reversal_check", sql`(${t.state} = 'REVERSED') = (${t.reversedBy} is not null and ${t.reversedAt} is not null) and (${t.reversedBy} is null) = (${t.reversedAt} is null)`),
+  ],
+);
+
+/**
+ * B5: refunds and credits are distinct, append-only records linked to the VERIFIED payment they reduce. They never edit the payment.
+ * No money moves in the system: this records the founder's decision and the external reference. Immutable (trigger in drizzle/0006).
+ */
+export const paymentAdjustment = pgTable(
+  "payment_adjustment",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoice.id, { onDelete: "restrict" }),
+    paymentRecordId: uuid("payment_record_id")
+      .notNull()
+      .references(() => paymentRecord.id, { onDelete: "restrict" }),
+    kind: text("kind", { enum: ADJUSTMENT_KINDS }).notNull(),
+    amountPesewas: pesewas("amount_pesewas").notNull(),
+    currency: text("currency").notNull().default("GHS"),
+    reason: text("reason").notNull(),
+    // Free text identifier of the external refund or credit note. Never audited.
+    externalRef: text("external_ref"),
+    recordedBy: text("recorded_by")
+      .notNull()
+      .references(() => staff.userId, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("payment_adjustment_invoice_idx").on(t.invoiceId),
+    index("payment_adjustment_payment_idx").on(t.paymentRecordId),
+    check("payment_adjustment_kind_check", sql`${t.kind} in (${inList(ADJUSTMENT_KINDS)})`),
+    check("payment_adjustment_amount_check", sql`${t.amountPesewas} > 0`),
+    check("payment_adjustment_currency_check", sql`${t.currency} = 'GHS'`),
+    check("payment_adjustment_reason_check", sql`char_length(btrim(${t.reason})) > 0`),
   ],
 );

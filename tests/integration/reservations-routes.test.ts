@@ -206,7 +206,8 @@ describe("flag on: hold, conflict, release, confirm over HTTP", () => {
     expect(repeat.data.booking.id).toBe(done.data.booking.id);
     const after = await snapshot();
     expect(after.booking).toBe(before.booking + 1);
-    expect(after.invoice).toBe(before.invoice);
+    expect(after.invoice).toBe(before.invoice + 1);
+    expect(repeat.data.invoice.id).toBe(done.data.invoice.id);
 
     const missing = await callRoute(confirmRoute.POST, "POST", "/x", { cookie: admin.cookie, body: { expectedVersion: 1 } }, { id: b.id });
     expect(missing.status).toBe(422);

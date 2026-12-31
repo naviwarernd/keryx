@@ -235,3 +235,40 @@ export async function acceptanceNow(page: Page): Promise<string> {
   await page.waitForTimeout(1100);
   return new Date().toISOString().slice(0, 19);
 }
+
+/**
+ * Creates, sends, holds and confirms a quote for one synthetic wall and returns the booking page path.
+ * Everything is typed by the test and synthetic. The quote total is 126500 pesewas (GHS 1,265.00) with SYNTHETIC_LINE.
+ */
+export async function createConfirmedBooking(page: Page, org: string, placement: string, start: string, end: string): Promise<string> {
+  await createDraftQuote(page, org, { placement, start, end, ...SYNTHETIC_LINE });
+  await sendQuote(page);
+  await page.getByRole("button", { name: "Place hold" }).click();
+  await expect(page.getByTestId("hold-list")).toBeVisible();
+  await page.locator("#c-terms").fill("SYN-TERMS-1");
+  await page.locator("#c-ref").fill(uniq("SYN-ACCEPT"));
+  await page.locator("#c-received").fill(await acceptanceNow(page));
+  await page.getByRole("button", { name: "Confirm booking" }).click();
+  await expect(page.getByTestId("booking-reference")).toBeVisible();
+  await page.getByRole("link", { name: "Open the booking and invoice" }).click();
+  await expect(page.getByTestId("booking-heading")).toHaveText(/^BK-[A-Z0-9]{8}$/);
+  return page.url().split("?")[0] ?? "";
+}
+
+/** Records a reported payment through the booking page form. Synthetic reference. */
+export async function recordPayment(page: Page, amountPesewas: string): Promise<void> {
+  await page.locator("#p-provider").fill("Synthetic Network");
+  await page.locator("#p-ref").fill(uniq("SYN-PAY"));
+  await page.locator("#p-amount").fill(amountPesewas);
+  await page.getByRole("button", { name: "Record payment" }).click();
+  await expect(page.getByTestId("booking-notice")).toContainText("Payment recorded");
+}
+
+/** Verifies the first reported payment on the page. */
+export async function verifyFirstPayment(page: Page): Promise<void> {
+  const form = page.getByRole("form", { name: /^Verify payment/ }).first();
+  await form.getByLabel("Cleared-funds evidence reference").fill(uniq("SYN-CLEARED"));
+  await form.getByLabel(/I saw these funds as cleared/).check();
+  await form.getByRole("button", { name: "Verify payment" }).click();
+  await expect(page.getByTestId("booking-notice")).toContainText("Payment verified");
+}

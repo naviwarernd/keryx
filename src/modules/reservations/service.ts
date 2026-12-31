@@ -5,6 +5,9 @@ import { assertActiveAdmin } from "@/modules/admin/authz";
 import { recordAuditEvent } from "@/modules/audit/repo";
 import type { StaffContext } from "@/modules/identity/access";
 import { isPlacementEligibleForCommitments } from "@/modules/inventory/service";
+import { assertNoOpenIncident } from "@/modules/inventory/incident-guard";
+import { issueInvoiceInTx, toInvoiceDto } from "@/modules/billing/service";
+import * as billingRepo from "@/modules/billing/repo";
 import { isUuid } from "@/modules/leads/query";
 import { claimIdempotency, completeIdempotency, findIdempotency } from "@/modules/leads/repo";
 import { CONDITIONAL_LABEL } from "@/modules/quotes/types";
@@ -45,8 +48,9 @@ import type { QuoteDetail } from "@/modules/quotes/types";
  * ACCEPT the quote, create exactly one booking with booking line snapshots and turn the same HELD rows into COMMITTED rows
  * (an in-place update, so there is no gap). An expired hold fails closed; dates are never silently re-reserved.
  *
- * Invoices belong to B5. EXTENSION POINT (B5): the invoice for a booking is issued after `confirmQuote` returns, from the
- * booking and its quote snapshot, in its own audited action. Confirm creates no invoice and no payment request.
+ * B5: the same transaction also issues exactly one invoice for the booking, a snapshot of the accepted quote totals, terms and
+ * tax labels (billing/service issueInvoiceInTx). Nothing is recalculated and no payment request is created. A repeated confirm
+ * returns the same booking and the same invoice. A random-reference collision (23505 on booking or invoice reference) retries the transaction.
  */
 
 type Ctx = Pick<StaffContext, "userId">;
@@ -72,14 +76,14 @@ function assertLinesNotEnded(lines: Array<{ endDate: string }>, now: Date): void
   if (Object.keys(fields).length) throw invalid(fields);
 }
 
-function parseKey(key: string | null | undefined): string | null {
+export function parseKey(key: string | null | undefined): string | null {
   if (key === undefined || key === null || key === "") return null;
   if (!IDEMPOTENCY_KEY_PATTERN.test(key)) throw invalid({ idempotencyKey: "Send an Idempotency-Key header of 8 to 128 letters, digits, or - _ : ." });
   return key;
 }
 
 const LOST = Symbol("idempotency-lost");
-type Idem = { scope: string; key: string; digest: string };
+export type Idem = { scope: string; key: string; digest: string };
 
 async function replayOf<T>(db: Database, idem: Idem, now: Date): Promise<Replayable<T> | null> {
   const stored = await findIdempotency(db, idem.scope, idem.key, now);
@@ -93,7 +97,7 @@ async function replayOf<T>(db: Database, idem: Idem, now: Date): Promise<Replaya
  * Runs `work` in one transaction with optional Idempotency-Key claim, bounded retries on serialization failure or deadlock,
  * and a typed conflict for 23P01. The stored response is the JSON the first call returned, so a replay is byte for byte the same.
  */
-async function transact<T>(db: Database, idem: Idem | null, now: Date, sleep: (ms: number) => Promise<void>, work: (tx: DbExecutor) => Promise<T>): Promise<Replayable<T>> {
+export async function transact<T>(db: Database, idem: Idem | null, now: Date, sleep: (ms: number) => Promise<void>, work: (tx: DbExecutor) => Promise<T>): Promise<Replayable<T>> {
   if (idem) {
     const existing = await replayOf<T>(db, idem, now);
     if (existing) return existing;
@@ -118,7 +122,7 @@ async function transact<T>(db: Database, idem: Idem | null, now: Date, sleep: (m
       return { data: out as T, replayed: false };
     } catch (error) {
       if (isExclusionViolation(error)) throw availabilityConflict();
-      const retryable = isRetryableTransactionError(error) || (pgCode(error) === "23505" && pgConstraint(error) === "booking_reference_key");
+      const retryable = isRetryableTransactionError(error) || (pgCode(error) === "23505" && ["booking_reference_key", "invoice_reference_key"].includes(pgConstraint(error) ?? ""));
       if (retryable && attempt < MAX_ATTEMPTS) {
         await sleep(10 * attempt + Math.floor(Math.random() * 15));
         continue;
@@ -166,6 +170,8 @@ export async function holdQuote(db: Database, ctx: Ctx, id: string, input: unkno
         throw new AdminError("INVENTORY_BLOCKED", "A placement on this quote is not eligible for new commitments (an approval may have expired or the placement is paused). Nothing was held.");
       }
     }
+    // B5: an open incident on a placement blocks new holds for it.
+    await assertNoOpenIncident(tx, placementIds, "Nothing was held.");
 
     const expiresAt = holdExpiry(now, q.holdDurationHours);
     const rows: repo.NewHeld[] = [];
@@ -223,7 +229,7 @@ export async function releaseQuoteHold(db: Database, ctx: Ctx, id: string, input
 
 // ---------------------------------------------------------------- confirm
 
-async function bookingView(executor: DbExecutor, b: repo.BookingRow): Promise<BookingDto> {
+export async function bookingView(executor: DbExecutor, b: repo.BookingRow): Promise<BookingDto> {
   const lines = await repo.bookingLinesOf(executor, b.id);
   const keys = await repo.committedUnitKeys(executor, lines.map((l) => l.id));
   return {
@@ -292,7 +298,14 @@ export async function confirmQuote(db: Database, ctx: Ctx, id: string, input: un
         q.acceptanceReceivedAt?.getTime() === receivedAt.getTime() &&
         (q.acceptanceNote ?? null) === (d.note || null);
       if (existing && same) {
-        return { booking: await bookingView(tx, existing), quote: await quoteDetail(tx, id) };
+        // Bookings confirmed before B5 have no invoice yet: issue it now, once (the partial unique index keeps it single).
+        let invoices = await billingRepo.invoicesOfBooking(tx, existing.id);
+        if (invoices.length === 0) {
+          const row = await issueInvoiceInTx(tx, { ctx, bookingId: existing.id, quote: q, lines: await quoteRepo.linesOf(tx, id), now, requestId: options.requestId });
+          invoices = [row];
+        }
+        const current = invoices.find((i) => i.state === "ISSUED") ?? invoices[0]!;
+        return { booking: await bookingView(tx, existing), quote: await quoteDetail(tx, id), invoice: toInvoiceDto(current) };
       }
       throw new AdminError("INVALID_TRANSITION", "This quote is already accepted with different acceptance details.");
     }
@@ -328,6 +341,7 @@ export async function confirmQuote(db: Database, ctx: Ctx, id: string, input: un
         throw new AdminError("INVENTORY_BLOCKED", "A placement on this quote is no longer eligible for commitments. Nothing was confirmed. The hold stays until it expires or is released.");
       }
     }
+    await assertNoOpenIncident(tx, sortedPlacementIds(lines.map((l) => l.placementId as string)), "Nothing was confirmed. The hold stays until it expires or is released.");
 
     const accepted = await quoteRepo.updateQuoteRow(tx, id, q.version, {
       status: "ACCEPTED",
@@ -389,8 +403,9 @@ export async function confirmQuote(db: Database, ctx: Ctx, id: string, input: un
       metadata: { quoteId: id, lines: lines.length, units: heldRows.length, startDate: window.startDate, endDate: window.endDate },
       requestId: options.requestId,
     });
-    // B5 extension point: issue the invoice for `created.id` in its own audited action after this transaction. Not created here.
-    return { booking: await bookingView(tx, created), quote: await quoteDetail(tx, id) };
+    // B5: exactly one invoice, same transaction. Totals and terms are copied from the accepted quote row just written.
+    const invoiceRow = await issueInvoiceInTx(tx, { ctx, bookingId: created.id, quote: accepted, lines, now, requestId: options.requestId });
+    return { booking: await bookingView(tx, created), quote: await quoteDetail(tx, id), invoice: toInvoiceDto(invoiceRow) };
   });
 }
 

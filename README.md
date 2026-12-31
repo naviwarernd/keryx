@@ -167,3 +167,13 @@ Staff create quotes, hold inventory, record written acceptance and confirm a boo
 - Hold: one transaction for all lines, locking unit rows in a fixed order, with an explicit UTC expiry (48 hours unless the founder sets another value). The database exclusion constraint is the final arbiter; any conflict rolls the whole hold back and returns `AVAILABILITY_CONFLICT`. Confirm needs written acceptance details and an unexpired hold, turns the hold into COMMITTED rows and creates exactly one booking. No invoice or payment request is created (B5). Booking cancellation is B5.
 - Expiry runs on read and write, from an admin "Expire due holds" action and from the optional `GET /api/cron/expire-holds` route (needs `CRON_SECRET`, not scheduled in `vercel.json`).
 - Decisions: `docs/adr/0008`. Screenshots (synthetic fixtures in a disposable database): `docs/screenshots/admin-quote*`.
+### B5 booking and invoice admin (0.16.0)
+
+Staff manage bookings at `/admin/bookings` and `/admin/bookings/[id]`, and incidents at `/admin/incidents`, behind `ENABLE_PILOT_PORTAL` (pages, server actions and API answer 404 with the flag off; the "Bookings" and "Incidents" nav entries appear only with the flag on).
+
+- Confirming a quote now creates the booking and exactly one invoice in one transaction, with totals and tax labels copied from the accepted quote.
+- No payment provider and no money movement. An admin records a reported payment, then verifies it in a separate step with a confirmation box and a cleared-funds evidence reference. A screenshot never verifies. Payment status (unpaid, partly paid, paid, refunded) is derived from verified payments minus refunds and credits.
+- Scheduling is blocked until the invoice is fully paid, creative is approved, the placement is eligible with no open incident, and schedule readiness is recorded. The creative and report modules do not exist yet, so those gates block by default and an admin can record an audited manual approval or exception with a reason. Going live needs an explicit activation confirmation. Cancellation releases only future dates.
+- The Operations section of the overview shows payments awaiting verification and open incidents. Holds due and approvals expiring are not counted yet.
+- Decisions: `docs/adr/0009`. Screenshots (synthetic fixtures in a disposable database): `docs/screenshots/admin-booking*`, `admin-bookings-*`, `admin-incidents-*`.
+

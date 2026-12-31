@@ -335,7 +335,7 @@ describe("idempotency", () => {
 });
 
 describe("confirm", () => {
-  it("atomically turns the HELD set into COMMITTED with one booking, line snapshots and an accepted quote, and creates no invoice", async () => {
+  it("atomically turns the HELD set into COMMITTED with one booking, line snapshots, an accepted quote and exactly one invoice", async () => {
     const f = await eligible("SCREEN");
     const g = await eligible("WALL");
     const s = await sentQuote([line(f.placementId, "SCREEN", { quantity: 2 }), line(g.placementId, "WALL", { endDate: "2031-01-15" })]);
@@ -353,8 +353,13 @@ describe("confirm", () => {
     expect(done.data.quote.holds).toHaveLength(0);
     expect((await q(`SELECT state, count(*)::int AS n FROM reservation r JOIN inventory_unit u ON u.id = r.inventory_unit_id WHERE u.placement_id = ANY($1) GROUP BY state`, [[f.placementId, g.placementId]])).rows).toEqual([{ state: "COMMITTED", n: 3 }]);
     expect((await q(`SELECT count(*)::int AS n FROM reservation WHERE state = 'COMMITTED' AND hold_expires_at IS NULL AND quote_line_id IS NULL AND booking_line_id IS NOT NULL AND inventory_unit_id IN (SELECT id FROM inventory_unit WHERE placement_id = ANY($1))`, [[f.placementId, g.placementId]])).rows[0].n).toBe(3);
-    expect(await count("invoice")).toBe(invoices);
+    // B5: exactly one invoice, a snapshot of the accepted quote totals, created in the same transaction. No payment exists.
+    expect(await count("invoice")).toBe(invoices + 1);
     expect(await count("payment_record")).toBe(0);
+    expect(done.data.invoice).toMatchObject({ bookingId: done.data.booking.id, state: "ISSUED", currency: "GHS", subtotalPesewas: done.data.quote.quote.subtotalPesewas, taxPesewas: done.data.quote.quote.taxPesewas, totalPesewas: done.data.quote.quote.totalPesewas });
+    expect(done.data.invoice.reference).toMatch(/^INV-[A-HJ-NP-Z2-9]{8}$/);
+    expect(done.data.invoice.taxSnapshot).toMatchObject({ labels: ["SYNTHETIC levy"], taxStatus: "pending accountant approval" });
+    expect(done.data.invoice.termsSnapshot).toMatchObject({ termsVersion: "terms-test-1", contractRef: "SYNTHETIC-PROOF-1", quoteReference: done.data.quote.quote.reference });
     expect((await q(`SELECT count(*)::int AS n FROM booking WHERE quote_id = $1`, [s.quote.id])).rows[0].n).toBe(1);
     const snap = (await q(`SELECT schedule_snapshot FROM booking_line WHERE booking_id = $1 ORDER BY start_date, id`, [done.data.booking.id])).rows[0].schedule_snapshot;
     expect(snap).toMatchObject({ source: "confirmed quote line" });
@@ -380,6 +385,9 @@ describe("confirm", () => {
     const again = await confirm(s.quote.id, held.data.quote.version);
     expect(again.data.booking.id).toBe(first.data.booking.id);
     expect(again.data.booking.reference).toBe(first.data.booking.reference);
+    expect(again.data.invoice.id).toBe(first.data.invoice.id);
+    expect(again.data.invoice.reference).toBe(first.data.invoice.reference);
+    expect((await q(`SELECT count(*)::int AS n FROM invoice WHERE booking_id = $1`, [first.data.booking.id])).rows[0].n).toBe(1);
     expect((await errOf(confirm(s.quote.id, held.data.quote.version, { contractRef: "SYNTHETIC-OTHER" }))).code).toBe("INVALID_TRANSITION");
     expect((await q(`SELECT count(*)::int AS n FROM booking WHERE quote_id = $1`, [s.quote.id])).rows[0].n).toBe(1);
   });
@@ -394,6 +402,10 @@ describe("confirm", () => {
     expect(ids.size).toBe(1);
     expect((await q(`SELECT count(*)::int AS n FROM booking WHERE quote_id = $1`, [s.quote.id])).rows[0].n).toBe(1);
     expect((await q(`SELECT count(*)::int AS n FROM booking_line WHERE booking_id = $1`, [[...ids][0]])).rows[0].n).toBe(1);
+    // B5: one invoice, whichever caller won.
+    const invoiceIds = new Set(results.map((r) => (r as PromiseFulfilledResult<Awaited<ReturnType<typeof res.confirmQuote>>>).value.data.invoice.id));
+    expect(invoiceIds.size).toBe(1);
+    expect((await q(`SELECT count(*)::int AS n FROM invoice WHERE booking_id = $1`, [[...ids][0]])).rows[0].n).toBe(1);
     expect((await q(`SELECT count(*)::int AS n FROM reservation WHERE state = 'COMMITTED' AND booking_line_id IN (SELECT id FROM booking_line WHERE booking_id = $1)`, [[...ids][0]])).rows[0].n).toBe(3);
   });
 
@@ -404,7 +416,9 @@ describe("confirm", () => {
     const key = `key-${randomUUID()}`;
     const results = await Promise.all([1, 2].map(() => confirm(s.quote.id, held.data.quote.version, {}, { idempotencyKey: key })));
     expect(results[0]!.data.booking.id).toBe(results[1]!.data.booking.id);
+    expect(results[0]!.data.invoice.id).toBe(results[1]!.data.invoice.id);
     expect((await q(`SELECT count(*)::int AS n FROM booking WHERE quote_id = $1`, [s.quote.id])).rows[0].n).toBe(1);
+    expect((await q(`SELECT count(*)::int AS n FROM invoice WHERE booking_id = $1`, [results[0]!.data.booking.id])).rows[0].n).toBe(1);
   });
 
   it("after the hold expires, confirm fails closed: no booking, quote still SENT, no new dates reserved", async () => {
@@ -472,6 +486,9 @@ describe("confirm", () => {
     const done = await confirm(s.quote.id, held.data.quote.version, { note: "SYNTHETIC private note" }, { requestId: "req_audit" });
     const rows = (await q(`SELECT action, metadata FROM audit_event WHERE (entity_id = $1 OR entity_id = $2) ORDER BY occurred_at, id`, [s.quote.id, done.data.booking.id])).rows;
     expect(rows.map((r) => r.action)).toEqual(expect.arrayContaining(["QUOTE_HELD", "QUOTE_ACCEPTED", "BOOKING_CONFIRMED"]));
+    const invoiceAudit = (await q(`SELECT action, metadata FROM audit_event WHERE entity_id = $1`, [done.data.invoice.id])).rows;
+    expect(invoiceAudit.map((r) => r.action)).toEqual(["INVOICE_ISSUED"]);
+    expect(JSON.stringify(invoiceAudit)).not.toContain("SYNTHETIC");
     const text = JSON.stringify(rows);
     for (const secret of ["SYNTHETIC-PROOF-1", "SYNTHETIC private note", "terms-test-1", "@"]) expect(text).not.toContain(secret);
     const accepted = rows.find((r) => r.action === "QUOTE_ACCEPTED")!;

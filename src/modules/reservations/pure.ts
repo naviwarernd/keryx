@@ -102,3 +102,16 @@ export function generateBookingReference(): string {
   for (let i = 0; i < 8; i++) id += REFERENCE_ALPHABET[randomInt(REFERENCE_ALPHABET.length)];
   return `BK-${id}`;
 }
+
+export type DateSpan = { startDate: string; endDate: string };
+
+/**
+ * Splits one committed half open range at `releaseFrom` for a cancellation. Dates before `releaseFrom` (delivered or elapsed) stay committed
+ * and dates from `releaseFrom` on are released. Either part is null when empty. The two parts are adjacent and cover the original exactly.
+ */
+export function splitCommittedRange(range: DateSpan, releaseFrom: string): { kept: DateSpan | null; released: DateSpan | null } {
+  if (range.endDate <= range.startDate) throw new RangeError("range must be positive");
+  if (releaseFrom <= range.startDate) return { kept: null, released: { ...range } };
+  if (releaseFrom >= range.endDate) return { kept: { ...range }, released: null };
+  return { kept: { startDate: range.startDate, endDate: releaseFrom }, released: { startDate: releaseFrom, endDate: range.endDate } };
+}
