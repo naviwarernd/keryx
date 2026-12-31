@@ -138,6 +138,8 @@ export async function requestUploadToken(db: Database, member: MemberClaim, book
       mime: declared.mime,
       sizeBytes: d.sizeBytes,
       createdBy: member.userId,
+      bookingId,
+      bookingLineId: d.bookingLineId ?? null,
       retentionUntil: retentionDeadline(now, config.retentionDays),
     });
     const target = await runtime.store.createUploadTarget({ assetId: asset.id, organizationId: member.organizationId, storageKey: asset.storageKey, mime: declared.mime, maxBytes: MAX_CREATIVE_IMAGE_BYTES, now, ttlSeconds: config.uploadTokenTtlSeconds });
@@ -171,6 +173,8 @@ export async function completeUpload(db: Database, member: MemberClaim, bookingI
     if (d.bookingLineId && !(await repo.lineBelongsToBooking(tx, d.bookingLineId, bookingId))) throw notFound("Booking line not found.");
     const asset = await repo.lockOwnAsset(tx, d.assetId, member.organizationId);
     if (!asset) throw notFound();
+    // The asset is bound to the booking and line it was requested for (ADR 0010). Any other booking or line, or an unbound asset, is indistinguishable from unknown.
+    if (asset.bookingId !== bookingId || asset.bookingLineId !== (d.bookingLineId ?? null)) throw notFound();
     if (asset.status !== "UPLOADING") {
       // Completion is idempotent once a version exists; a rejected or unknown asset is just gone for the caller.
       const existing = await repo.versionOfAsset(tx, asset.id);

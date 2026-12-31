@@ -56,8 +56,8 @@ Invitation token delivery (B2 is manual: staff copy the one-time link and send i
 
 ## Founder steps for B6 (creative storage)
 1. Create a private Vercel Blob store and set `BLOB_STORE_ID`, `BLOB_READ_WRITE_TOKEN` and `BLOB_WEBHOOK_PUBLIC_KEY` in the host environment only. Never commit them.
-2. Ask for the Vercel Blob adapter to be written and verified against the installed `@vercel/blob` typings (private store, client upload token). Until then `CREATIVE_STORAGE_MODE=vercel-blob` answers 503 `STORAGE_DISABLED`; keep the mode `off` in production.
+2. Ask for the Vercel Blob adapter to be written and verified against the installed `@vercel/blob` typings (private store, client upload token). Until then `CREATIVE_STORAGE_MODE=vercel-blob` answers 503 `STORAGE_DISABLED`; keep the mode `off` in production. **Setting `vercel-blob` before the adapter exists blocks scheduling for every booking:** uploads answer 503 and the B5 gate refuses manual records. Any other unrecognised value also fails closed the same way.
 3. Decide the malware scanner (vendor or service) and approve integrating it behind the `MalwareScanner` port. Until then every upload stays QUARANTINED and only an audited admin override releases it.
-4. Approve or change the quarantine and failed-upload retention (proposal: 14 days, `CREATIVE_QUARANTINE_RETENTION_DAYS`) and decide how to handle quarantined assets that already have a version (never purged today).
+4. Approve or change the quarantine and failed-upload retention (proposal: 14 days, `CREATIVE_QUARANTINE_RETENTION_DAYS`) and decide how to handle quarantined assets that already have a version (never purged today, accepted follow-up in ADR 0010).
 5. Decide the creative expiry policy (`creative_version.expires_at` is not set by code) and the rights and regulated-sector clearance wording.
 6. Decide whether MP4 stays an offline vendor process (it is refused in software).

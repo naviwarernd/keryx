@@ -2,7 +2,7 @@ import "server-only";
 import { and, desc, eq } from "drizzle-orm";
 import type { DbExecutor } from "@/db/client";
 import { bookingGateRecord } from "@/db/schema";
-import { getCreativeStorageMode, type CreativeStorageMode } from "@/lib/env";
+import { getCreativeStorageMode, type ResolvedCreativeStorageMode } from "@/lib/env";
 import { bookingCreativeGate } from "@/modules/creatives/repo";
 import type { GatePortDto } from "./types";
 
@@ -16,7 +16,7 @@ import type { GatePortDto } from "./types";
  */
 export const REPORT_MODULE_AVAILABLE = false;
 /** Deprecated: the manual creative record exists only while creative storage is off. */
-export const manualCreativeRecordAllowed = (mode: CreativeStorageMode = getCreativeStorageMode()): boolean => mode === "off";
+export const manualCreativeRecordAllowed = (mode: ResolvedCreativeStorageMode = getCreativeStorageMode()): boolean => mode === "off";
 export const reportExceptionAllowed = (): boolean => !REPORT_MODULE_AVAILABLE;
 
 async function latest(executor: DbExecutor, bookingId: string, gate: "CREATIVE_APPROVED" | "REPORT_EVIDENCE") {
@@ -29,7 +29,7 @@ async function latest(executor: DbExecutor, bookingId: string, gate: "CREATIVE_A
   return row ?? null;
 }
 
-export async function creativeApprovedForBooking(executor: DbExecutor, bookingId: string, mode: CreativeStorageMode = getCreativeStorageMode()): Promise<GatePortDto> {
+export async function creativeApprovedForBooking(executor: DbExecutor, bookingId: string, mode: ResolvedCreativeStorageMode = getCreativeStorageMode()): Promise<GatePortDto> {
   if (mode !== "off") {
     const gate = await bookingCreativeGate(executor, bookingId);
     if (gate.covered) return { approved: true, source: "MODULE", message: "Every booking line has an approved, verified creative.", recordedAt: gate.recordedAt };

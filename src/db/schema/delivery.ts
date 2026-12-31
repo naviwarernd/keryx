@@ -65,6 +65,9 @@ export const fileAsset = pgTable(
     scanOverrideBy: text("scan_override_by").references(() => staff.userId, { onDelete: "restrict" }),
     scanOverrideAt: timestamp("scan_override_at", { withTimezone: true }),
     scanOverrideReason: text("scan_override_reason"),
+    // B6: the booking (and optional line) the upload token was requested for. Completion must match both (ADR 0010). Null for non-creative and pre-binding rows.
+    bookingId: uuid("booking_id").references(() => booking.id, { onDelete: "restrict" }),
+    bookingLineId: uuid("booking_line_id").references(() => bookingLine.id, { onDelete: "restrict" }),
     // Failed or quarantined uploads become purgeable at this time (configured retention, awaiting founder approval).
     retentionUntil: timestamp("retention_until", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

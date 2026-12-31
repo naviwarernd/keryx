@@ -64,6 +64,13 @@
       "when": 1798744453733,
       "tag": "0008_release_b_creative_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798747200324,
+      "tag": "0009_release_b_creative_binding",
+      "breakpoints": true
     }
   ]
 }

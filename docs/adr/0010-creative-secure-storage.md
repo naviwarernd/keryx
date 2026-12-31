@@ -47,7 +47,22 @@ Status: accepted for B6 (0.17.0). Behind `ENABLE_PILOT_PORTAL` and `CREATIVE_STO
 
 ## Authorization, audit and tests
 - Services re-check authorization in their own transaction. Portal routes need the flag (404 before any read) and a portal member. Admin routes need active ADMIN, same-origin and rate limits. Audit rows are written in the same transaction and carry no PII, tokens or file bytes.
-- The runtime role needs no new privilege (no new tables; migration 0008 only adds columns). Integration tests run on PostgreSQL 17 and 18.
+- The runtime role needs no new privilege (no new tables; migrations 0008 and 0009 only add columns). Integration tests run on PostgreSQL 17 and 18.
+
+## Review follow-up (0.17.1)
+Fixed:
+- **Asset binding.** Migration 0009 adds `file_asset.booking_id` and `booking_line_id`, set when the upload token is requested. Completion requires the URL booking and the requested line (or none) to match exactly. A mismatch, or an asset without a binding, answers 404 and leaves the asset UPLOADING for the right booking.
+- **Fail-closed mode read.** `getCreativeStorageMode` returns `invalid` for any set value other than `off`, `test` (development and test only) or `vercel-blob`. `invalid` behaves like an enabled mode for the B5 gate (real approvals required, manual records ignored and refused) and disables uploads. Only an unset, empty or literal `off` value honours the deprecated manual override.
+- **Download rate limit.** The staff download uses the existing per-staff `admin_export` rule (10 per minute), since each call reads up to 10 MB and writes an audit row.
+
+**`vercel-blob` mode blocks scheduling.** No Blob adapter exists, so in `vercel-blob` mode uploads answer 503 and the B5 gate still demands a real approval while refusing manual records. Setting the mode before the adapter ships therefore blocks scheduling and going live for every booking. Keep the mode `off` until the adapter and a scanner are delivered.
+
+Accepted follow-ups (not changed in this release):
+- **Quarantined assets with a version are never purged.** Versions are immutable and an unscanned upload is a record of what the advertiser submitted. A reject-and-purge policy needs the founder's retention decision (readiness doc, step 4).
+- **`creative_version.expires_at` is inert.** The column stays for the founder's expiry policy (step 5). It is not read by the gate or purge, so approved creatives do not expire.
+- **Token reuse and overwrite.** Tokens are valid until expiry. The memory adapter overwrites by key. The effect is availability only, because approval and download re-hash and fail closed. The real adapter must use no-overwrite semantics.
+- **Remote I/O inside transactions.** `completeUpload`, `overrideScan`, `reviewCreative` and downloads read objects (and completion scans) while holding row locks. Instant with the memory adapter. When a real scanner arrives, scan and hash must move before the transaction.
+- **No separation of duties on override.** Any active ADMIN can override a quarantined file and approve it. The override needs a reason and is audited. Accepted for a one-person pilot; add a second approver when staff grows.
 
 ## Consequences
 - With test adapters the B6 flow is proven end to end. Real Blob storage, real scanning, MP4 and the portal pages (B7) are not.

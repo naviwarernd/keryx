@@ -10,7 +10,7 @@ import { HTML_BYTES, makeJpeg, makePng, pngChunk, SVG_AS_PNG } from "../../src/m
 import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
 import { configureAppEnv, closeAppDb, deactivate, makeStaff, type TestStaff } from "./helpers/admin";
 import { expectPgError, PG } from "./helpers/fixtures";
-import { insertBookingFixture, insertRow, type BookingFixture } from "./helpers/release-b";
+import { acceptQuote, insertBookingFixture, insertQuote, insertQuoteLine, insertRow, LINE_AMOUNTS, type BookingFixture } from "./helpers/release-b";
 
 /**
  * B6: creative upload, quarantine, scan gate, review, download, purge and the B5 gate, on real PostgreSQL with the in-memory test store.
@@ -241,6 +241,44 @@ describe("completion: inspection, scan and quarantine", () => {
   });
 });
 
+describe("asset binding: completion only for the booking and line the token was requested for", () => {
+  it("rejects completion under another booking or line of the same organization, and still completes under the original", async () => {
+    // A second booking with its own line in the same organization as fx.
+    const { quoteId } = await insertQuote(database.pool, { organization_id: fx.orgId, created_by: fx.staffId });
+    const quoteLineId = await insertQuoteLine(database.pool, quoteId, fx.placementId);
+    await acceptQuote(database.pool, { quoteId, staffId: fx.staffId });
+    const otherBookingId = await insertRow(database.pool, "booking", { quote_id: quoteId, organization_id: fx.orgId, reference: `B-${Math.random().toString(36).slice(2, 10)}`, start_date: "2031-01-01", end_date: "2031-01-08", created_by: fx.staffId });
+    const otherLineId = await insertRow(database.pool, "booking_line", { booking_id: otherBookingId, quote_line_id: quoteLineId, placement_id: fx.placementId, start_date: "2031-01-01", end_date: "2031-01-08", booked_quantity: 1, ...LINE_AMOUNTS, schedule_snapshot: JSON.stringify({ note: "SYNTHETIC" }) });
+
+    const bytes = makePng(12, 12);
+    const t = await svc.requestUploadToken(db(), claim(owner), fx.bookingId, { mime: "image/png", sizeBytes: bytes.length, rightsAcknowledged: true, bookingLineId: fx.bookingLineId }, {}, deps());
+    expect(store.clientUpload({ token: t.token, assetId: t.assetId, organizationId: fx.orgId, storageKey: t.storageKey, bytes, now: T0 }).ok).toBe(true);
+    const bound = (await q(`SELECT booking_id, booking_line_id FROM file_asset WHERE id = $1`, [t.assetId])).rows[0];
+    expect(bound).toMatchObject({ booking_id: fx.bookingId, booking_line_id: fx.bookingLineId });
+
+    const complete = (bookingId: string, line?: string) => svc.completeUpload(db(), claim(owner), bookingId, { assetId: t.assetId, rightsAcknowledged: true, ...(line ? { bookingLineId: line } : {}) }, {}, deps());
+    // Another own booking, with its own line or with no line.
+    expect((await errOf(complete(otherBookingId, otherLineId))).code).toBe("NOT_FOUND");
+    expect((await errOf(complete(otherBookingId))).code).toBe("NOT_FOUND");
+    // The right booking but no line, and a line that belongs to another booking.
+    expect((await errOf(complete(fx.bookingId))).code).toBe("NOT_FOUND");
+    expect((await errOf(complete(fx.bookingId, otherLineId))).code).toBe("NOT_FOUND");
+    expect((await q(`SELECT status FROM file_asset WHERE id = $1`, [t.assetId])).rows[0].status).toBe("UPLOADING");
+    expect((await q(`SELECT count(*)::int AS n FROM creative_version WHERE file_asset_id = $1`, [t.assetId])).rows[0].n).toBe(0);
+    // The matching booking and line still completes.
+    const dto = await complete(fx.bookingId, fx.bookingLineId);
+    expect(dto).toMatchObject({ bookingId: fx.bookingId, bookingLineId: fx.bookingLineId });
+  });
+
+  it("an unscoped token stays unscoped: a line cannot be chosen at completion", async () => {
+    const bytes = makePng(13, 13);
+    const t = await svc.requestUploadToken(db(), claim(owner), fx.bookingId, { mime: "image/png", sizeBytes: bytes.length, rightsAcknowledged: true }, {}, deps());
+    store.clientUpload({ token: t.token, assetId: t.assetId, organizationId: fx.orgId, storageKey: t.storageKey, bytes, now: T0 });
+    expect((await errOf(svc.completeUpload(db(), claim(owner), fx.bookingId, { assetId: t.assetId, rightsAcknowledged: true, bookingLineId: fx.bookingLineId }, {}, deps()))).code).toBe("NOT_FOUND");
+    expect((await svc.completeUpload(db(), claim(owner), fx.bookingId, { assetId: t.assetId, rightsAcknowledged: true }, {}, deps())).bookingLineId).toBeNull();
+  });
+});
+
 describe("scan gate: no release from quarantine without a clean scan or an audited override", () => {
   let quarantined: svc.CreativeVersionDto;
 
@@ -447,6 +485,8 @@ describe("B5 gate: SCHEDULED only with an approved, verified creative", () => {
     // With storage on the manual record no longer counts.
     expect(await creativeApprovedForBooking(db(), b.bookingId, "test")).toMatchObject({ approved: false });
     expect((await creativeApprovedForBooking(db(), b.bookingId, "vercel-blob")).approved).toBe(false);
+    // An unrecognised or disallowed mode fails closed: it never re-enables the manual record.
+    expect(await creativeApprovedForBooking(db(), b.bookingId, "invalid")).toMatchObject({ approved: false, source: "NONE" });
 
     const inReview = (await upload(makePng(40, 20), { user: m, booking: b })).dto;
     expect((await creativeApprovedForBooking(db(), b.bookingId, "test")).approved).toBe(false);
@@ -491,5 +531,32 @@ describe("B5 operations with storage on", () => {
     expect(await codes()).toContain("CREATIVE_NOT_APPROVED");
     await svc.reviewCreative(db(), { userId: admin.id }, v.id, { decision: "APPROVE", expectedVersion: v.version, regulatoryClearanceRef: "NOT_APPLICABLE" }, {}, deps());
     expect(await codes()).not.toContain("CREATIVE_NOT_APPROVED");
+  });
+});
+
+describe("B5 operations with an unrecognised CREATIVE_STORAGE_MODE (fails closed)", () => {
+  const prev = process.env.CREATIVE_STORAGE_MODE;
+  afterAll(() => {
+    if (prev === undefined) delete process.env.CREATIVE_STORAGE_MODE;
+    else process.env.CREATIVE_STORAGE_MODE = prev;
+  });
+
+  it.each(["garbage", "TEST"])("mode %s does not re-enable the manual override: record refused, existing record ignored, upload disabled", async (mode) => {
+    const b = await insertBookingFixture(database.pool);
+    const now = new Date("2031-06-01T10:00:00Z");
+    // An older manual record made while the mode was off.
+    delete process.env.CREATIVE_STORAGE_MODE;
+    await ops.recordGateRecord(db(), { userId: admin.id }, b.bookingId, "CREATIVE_APPROVED", { expectedVersion: 1, reason: "SYNTHETIC offline approval" }, {}, { now });
+    expect((await ops.getBookingOperations(db(), { userId: admin.id }, b.bookingId, { now })).creative).toMatchObject({ approved: true, source: "MANUAL_RECORD" });
+
+    process.env.CREATIVE_STORAGE_MODE = mode;
+    const view = await ops.getBookingOperations(db(), { userId: admin.id }, b.bookingId, { now });
+    expect(view.creative).toMatchObject({ approved: false, source: "NONE" });
+    const b2 = await insertBookingFixture(database.pool);
+    const e = await errOf(ops.recordGateRecord(db(), { userId: admin.id }, b2.bookingId, "CREATIVE_APPROVED", { expectedVersion: 1, reason: "SYNTHETIC bypass attempt" }, {}, { now }));
+    expect(e.code).toBe("INVALID_TRANSITION");
+    expect((await q(`SELECT count(*)::int n FROM booking_gate_record WHERE booking_id = $1`, [b2.bookingId])).rows[0].n).toBe(0);
+    const { getCreativeRuntime } = await import("../../src/modules/creatives/runtime");
+    expect(getCreativeRuntime()).toBeNull();
   });
 });

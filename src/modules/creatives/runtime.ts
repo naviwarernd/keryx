@@ -19,6 +19,7 @@ const globalStore = globalThis as typeof globalThis & { __keryxCreativeMemorySto
 
 export function getCreativeRuntime(): CreativeRuntime | null {
   const mode = getCreativeStorageMode();
+  if (mode === "invalid") return null;
   const env = getEnv();
   const adapter = selectCreativeStorageAdapter({ APP_ENV: env.APP_ENV, CREATIVE_STORAGE_MODE: mode });
   if (adapter !== "test") return null;

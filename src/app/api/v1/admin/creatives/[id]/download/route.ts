@@ -10,7 +10,7 @@ type Params = { params: Promise<{ id: string }> };
 /** Staff stream of a VERIFIED creative by creative version id. Same headers and rules as the portal download. */
 export async function GET(request: Request, { params }: Params): Promise<Response> {
   const { id } = await params;
-  return creativesAdminRoute(request, { mutating: false }, async ({ staff, db, requestId }) => {
+  return creativesAdminRoute(request, { mutating: false, rateLimit: "export" }, async ({ staff, db, requestId }) => {
     const served = await readAssetForStaff(db, staff, id, { requestId });
     return assetResponse(served, requestId, new URL(request.url).searchParams.get("inline") === "1");
   });

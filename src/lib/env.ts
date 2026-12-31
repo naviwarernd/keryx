@@ -186,13 +186,19 @@ export function isPilotPortalEnabled(source: Record<string, string | undefined> 
   return appEnv === "development" || appEnv === "test" || appEnv === "preview";
 }
 
+/** "invalid" is a read-only result: a set but unrecognised or disallowed value. It is never a valid configuration. */
+export type ResolvedCreativeStorageMode = CreativeStorageMode | "invalid";
+
 /**
- * Creative storage mode with a fail-closed read: anything other than the literal "test" or "vercel-blob" is off.
- * "test" is also off unless APP_ENV is development or test, so it can never act in production or preview.
+ * Creative storage mode with a fail-closed read. Unset, empty or the literal "off" is off (the only state where the deprecated manual
+ * override is honoured). The literal "vercel-blob" and, in development or test only, "test" are on. Any other non-empty value, including
+ * "test" in preview or production, is "invalid": uploads stay disabled and the B5 gate demands real approvals, so it can never fall back to off.
  */
-export function getCreativeStorageMode(source: Record<string, string | undefined> = process.env): CreativeStorageMode {
+export function getCreativeStorageMode(source: Record<string, string | undefined> = process.env): ResolvedCreativeStorageMode {
   const appEnv = source.APP_ENV === undefined || source.APP_ENV === "" ? "development" : source.APP_ENV;
-  if (source.CREATIVE_STORAGE_MODE === "vercel-blob") return "vercel-blob";
-  if (source.CREATIVE_STORAGE_MODE === "test" && (appEnv === "development" || appEnv === "test")) return "test";
-  return "off";
+  const raw = source.CREATIVE_STORAGE_MODE;
+  if (raw === undefined || raw === "" || raw === "off") return "off";
+  if (raw === "vercel-blob") return "vercel-blob";
+  if (raw === "test" && (appEnv === "development" || appEnv === "test")) return "test";
+  return "invalid";
 }

@@ -257,9 +257,13 @@ describe("CREATIVE_STORAGE_MODE env and adapter selection", () => {
   });
   it("getCreativeStorageMode fails closed", () => {
     expect(getCreativeStorageMode({})).toBe("off");
-    expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "TEST" })).toBe("off");
-    expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "test", APP_ENV: "production" })).toBe("off");
-    expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "test", APP_ENV: "preview" })).toBe("off");
+    expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "" })).toBe("off");
+    expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "off" })).toBe("off");
+    // Set but unrecognised or disallowed values never read as "off", so the manual override stays disabled.
+    expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "TEST" })).toBe("invalid");
+    expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "garbage" })).toBe("invalid");
+    expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "test", APP_ENV: "production" })).toBe("invalid");
+    expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "test", APP_ENV: "preview" })).toBe("invalid");
     expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "test", APP_ENV: "test" })).toBe("test");
     expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "test" })).toBe("test");
     expect(getCreativeStorageMode({ CREATIVE_STORAGE_MODE: "vercel-blob" })).toBe("vercel-blob");
