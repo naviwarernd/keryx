@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-31
+
+Release B, task B9 (delivery evidence, screen log import, reports) and the B8 documents. Behind `ENABLE_PILOT_PORTAL`. Synthetic fixtures only: no authorized real log sample exists and no CMS is chosen, so B8 and B12 stay open.
+
+### Added
+- `src/modules/delivery/`: wall evidence with review, validated CSV and JSON screen log import (dry run, then apply with a preview token; dedupe, reject reason codes, declared coverage), device and creative mappings, a pure metrics calculator with KNOWN, PARTIAL and UNAVAILABLE statuses, draft and immutable published reports.
+- Migration `0011`: `ingestion_batch`, `delivery_coverage`, `delivery_device_map`, `delivery_creative_map`, `evidence.rejection_reason` and `rights_ack_at`, with append-only and final-state triggers.
+- Admin: `/admin/delivery`, a Delivery section on `/admin/bookings/[id]`, and a Delivery nav entry under the flag. Portal: published reports and HTML or CSV downloads on the Delivery tab.
+- `docs/pilot/` templates, `docs/adr/0012`, synthetic fixture `tests/fixtures/synthetic-screen-log.csv`, Playwright coverage and screenshots `docs/screenshots/delivery-*`.
+
+### Changed
+- B5 report gate: LIVE to COMPLETED passes with a PUBLISHED report or the audited exception.
+- Report basis text shows coverage percentages with two decimals instead of rounding a small ratio to 0%.
+
 ## [0.18.0] - 2026-12-31
 
 Release B, task B7 (portal pages). Behind `ENABLE_PILOT_PORTAL`. Live Google sign-in, real Vercel Blob upload and real malware scanning were not exercised.

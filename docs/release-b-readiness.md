@@ -23,7 +23,7 @@ Date of review: recorded with the Release B foundation work. Source checklist: `
 | Upload types, sizes, scanning and quarantine, retention | State machine (UPLOADING, QUARANTINED, VERIFIED, REJECTED) and authorization | A working scanner and quarantine operation, privacy and retention policy, a real Blob store | Open |
 | Signed media rights and sector clearance | That approval requires a rights acknowledgement | The signed rights and any regulated clearance | Open |
 | Second Kiro spec review, enabling the portal | Guard stays in place | Owner review and approval | Open |
-| Field acceptance with one real placement and one authorized advertiser, real delivery report | Report logic against synthetic data | The real campaign, photos, logs, invoice and cleared funds (B12) | Open, cannot be done by software |
+| Field acceptance with one real placement and one authorized advertiser, real delivery report | Report logic, import validation and dedupe against synthetic data (B9, 0.19.0) | The real campaign, photos, logs, invoice and cleared funds (B12) | Open, cannot be done by software |
 | Site economics re-evaluation | Nothing | Real collections, reliability and renewals | Open |
 
 ## Not exercisable in the sandbox
@@ -53,6 +53,9 @@ Date of review: recorded with the Release B foundation work. Source checklist: `
 
 ## Owner decisions still needed
 Invitation token delivery (B2 is manual: staff copy the one-time link and send it themselves; no email carries tokens, and the owner must decide whether to add a delivery channel), unverified live Google sign-in for advertisers (only seeded test sessions have been exercised), lead-to-organization link and organization suspend (not built in B2), placement and permits, rights agreement, inspections, insurance, quote terms, written acceptance wording (terms version) and tax labels, payment workflow, CMS and hardware, advertiser sign-in method, upload scanning and retention, host share, whether to add `lead.organization_id`, Neon btree_gist confirmation, and approval to lift the production guard.
+
+## B9 delivery evidence, import and reports (0.19.0)
+Built and tested with synthetic fixtures and the test storage adapter (ADR 0012). **Not met:** the B9 item "actual sample with authorized data". No real vendor export exists, so import validation has only run against `tests/fixtures/synthetic-screen-log.csv`. Deferred to B8 and B12. **B8 is NOT complete:** the documents were produced under `docs/pilot/` (vendor capability sheet, device and playlist mapping, offline recovery test procedure, manual operating procedure, field acceptance checklist), all with fields marked FOUNDER TO COMPLETE. Only the founder and the field can choose the CMS, supply real hardware, run the offline tests and provide a real log. B12 is not complete. The B5 manual report exception stays available because real logs may not exist.
 
 ## B7 portal pages (0.18.0)
 Built and tested with test sessions and the in-memory storage adapter (ADR 0011). **Not verified:** live Google sign-in for advertisers, real Vercel Blob upload and adapter, real malware scanning. Migration 0010 adds `lead.source` and `lead.source_booking_id` for renewal leads. Founder decisions still open: renewal wording and whether staff should see the renewal source in the lead inbox beyond the stored field, plus the B6 items below.

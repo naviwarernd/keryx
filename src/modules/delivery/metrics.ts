@@ -70,7 +70,7 @@ export function subtractIntervals(a: readonly Interval[], b: readonly Interval[]
 
 export const totalMs = (list: readonly Interval[]): number => list.reduce((n, [a, b]) => n + (b - a), 0);
 const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
-const pct = (n: number): string => `${Math.round(n * 1000) / 10}%`;
+const pct = (n: number): string => `${Math.round(n * 10_000) / 100}%`;
 
 /** Daily operating intervals of every window, clipped to the period. Windows are whole dates, end date exclusive. */
 function operatingIntervals(window: OperatingWindow, periodStart: number, periodEnd: number): Interval[] {
