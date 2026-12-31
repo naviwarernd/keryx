@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
 import type { DbExecutor } from "@/db/client";
 import { booking, bookingLine, inventoryUnit, placement, quoteLine, reservation } from "@/db/schema";
+import { splitCommittedRange } from "./pure";
 
 export type BookingRow = typeof booking.$inferSelect;
 export type BookingLineRow = typeof bookingLine.$inferSelect;
@@ -157,4 +158,47 @@ export async function committedUnitKeys(executor: DbExecutor, bookingLineIds: st
     .innerJoin(inventoryUnit, eq(inventoryUnit.id, reservation.inventoryUnitId))
     .where(and(inArray(reservation.bookingLineId, bookingLineIds), eq(reservation.state, "COMMITTED")))
     .orderBy(asc(inventoryUnit.unitKey));
+}
+
+export type ReleaseSummary = { released: number; kept: number; split: number };
+
+/**
+ * Cancellation contract of the reservation module. Releases only the part of a booking's COMMITTED reservations that is on or after
+ * `releaseFrom` (an Africa/Accra date). A range that straddles it is split: the elapsed part stays COMMITTED (shrunk in place) and the
+ * future part becomes a RELEASED history row for the same booking line and unit. Rows are never deleted. Units are locked first in hold
+ * order, then the rows, so this cannot deadlock with a hold. Released dates can be held again at once (the exclusion constraint only covers HELD and COMMITTED).
+ */
+export async function releaseFutureCommitments(tx: DbExecutor, bookingId: string, releaseFrom: string): Promise<ReleaseSummary> {
+  const probe = await tx
+    .select({ unitId: reservation.inventoryUnitId })
+    .from(reservation)
+    .innerJoin(bookingLine, eq(bookingLine.id, reservation.bookingLineId))
+    .where(and(eq(bookingLine.bookingId, bookingId), eq(reservation.state, "COMMITTED")));
+  await lockUnitsInOrder(tx, [...new Set(probe.map((p) => p.unitId))], false);
+  const rows = await tx
+    .select({ id: reservation.id, unitId: reservation.inventoryUnitId, bookingLineId: reservation.bookingLineId, startDate: reservation.startDate, endDate: reservation.endDate })
+    .from(reservation)
+    .innerJoin(bookingLine, eq(bookingLine.id, reservation.bookingLineId))
+    .where(and(eq(bookingLine.bookingId, bookingId), eq(reservation.state, "COMMITTED")))
+    .orderBy(asc(reservation.id))
+    .for("update", { of: reservation });
+  const summary: ReleaseSummary = { released: 0, kept: 0, split: 0 };
+  for (const r of rows) {
+    const { kept, released } = splitCommittedRange({ startDate: r.startDate, endDate: r.endDate }, releaseFrom);
+    if (!released) {
+      summary.kept++;
+      continue;
+    }
+    if (!kept) {
+      await tx.update(reservation).set({ state: "RELEASED", updatedAt: sql`now()`, version: sql`${reservation.version} + 1` }).where(eq(reservation.id, r.id));
+      summary.released++;
+      continue;
+    }
+    await tx.update(reservation).set({ endDate: kept.endDate, updatedAt: sql`now()`, version: sql`${reservation.version} + 1` }).where(eq(reservation.id, r.id));
+    await tx.insert(reservation).values({ inventoryUnitId: r.unitId, bookingLineId: r.bookingLineId, startDate: released.startDate, endDate: released.endDate, state: "RELEASED" });
+    summary.kept++;
+    summary.released++;
+    summary.split++;
+  }
+  return summary;
 }

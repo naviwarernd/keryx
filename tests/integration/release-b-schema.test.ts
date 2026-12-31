@@ -216,7 +216,12 @@ describe("booking and booking_line", () => {
     await expectPgError(q(`UPDATE booking SET start_date = '2031-01-02' WHERE id = $1`, [b.bookingId]), PG.integrity);
     await expectPgError(q(`DELETE FROM booking WHERE id = $1`, [b.bookingId]), PG.integrity);
     await expectPgError(q(`UPDATE booking SET status = 'DONE' WHERE id = $1`, [b.bookingId]), PG.check, "booking_status_check");
+    // B5 (migration 0007): a schedule readiness record is needed before SCHEDULED, a cancellation record before CANCELLED.
+    await expectPgError(q(`UPDATE booking SET status = 'SCHEDULED', version = version + 1, updated_at = now() WHERE id = $1`, [b.bookingId]), PG.integrity);
+    await insertRow(database.pool, "booking_schedule", { booking_id: b.bookingId, operating_window: "SYNTHETIC window", device_reference: "SYNTHETIC device", recorded_by: b.staffId });
     await q(`UPDATE booking SET status = 'SCHEDULED', version = version + 1, updated_at = now() WHERE id = $1`, [b.bookingId]);
+    await expectPgError(q(`UPDATE booking SET status = 'CANCELLED', cancelled_at = now(), cancellation_effective_at = now(), cancellation_reason = 'SYNTHETIC reason' WHERE id = $1`, [b.bookingId]), PG.integrity);
+    await insertRow(database.pool, "booking_cancellation", { booking_id: b.bookingId, reason: "SYNTHETIC reason", financial_handling: "NO_REFUND_DUE", release_from: "2031-01-01", released_reservations: 0, kept_reservations: 0, cancelled_by: b.staffId });
     await q(`UPDATE booking SET status = 'CANCELLED', cancelled_at = now(), cancellation_effective_at = now(), cancellation_reason = 'SYNTHETIC reason' WHERE id = $1`, [b.bookingId]);
   });
 

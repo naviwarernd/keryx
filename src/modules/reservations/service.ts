@@ -5,6 +5,7 @@ import { assertActiveAdmin } from "@/modules/admin/authz";
 import { recordAuditEvent } from "@/modules/audit/repo";
 import type { StaffContext } from "@/modules/identity/access";
 import { isPlacementEligibleForCommitments } from "@/modules/inventory/service";
+import { assertNoOpenIncident } from "@/modules/inventory/incident-guard";
 import { issueInvoiceInTx, toInvoiceDto } from "@/modules/billing/service";
 import * as billingRepo from "@/modules/billing/repo";
 import { isUuid } from "@/modules/leads/query";
@@ -75,14 +76,14 @@ function assertLinesNotEnded(lines: Array<{ endDate: string }>, now: Date): void
   if (Object.keys(fields).length) throw invalid(fields);
 }
 
-function parseKey(key: string | null | undefined): string | null {
+export function parseKey(key: string | null | undefined): string | null {
   if (key === undefined || key === null || key === "") return null;
   if (!IDEMPOTENCY_KEY_PATTERN.test(key)) throw invalid({ idempotencyKey: "Send an Idempotency-Key header of 8 to 128 letters, digits, or - _ : ." });
   return key;
 }
 
 const LOST = Symbol("idempotency-lost");
-type Idem = { scope: string; key: string; digest: string };
+export type Idem = { scope: string; key: string; digest: string };
 
 async function replayOf<T>(db: Database, idem: Idem, now: Date): Promise<Replayable<T> | null> {
   const stored = await findIdempotency(db, idem.scope, idem.key, now);
@@ -96,7 +97,7 @@ async function replayOf<T>(db: Database, idem: Idem, now: Date): Promise<Replaya
  * Runs `work` in one transaction with optional Idempotency-Key claim, bounded retries on serialization failure or deadlock,
  * and a typed conflict for 23P01. The stored response is the JSON the first call returned, so a replay is byte for byte the same.
  */
-async function transact<T>(db: Database, idem: Idem | null, now: Date, sleep: (ms: number) => Promise<void>, work: (tx: DbExecutor) => Promise<T>): Promise<Replayable<T>> {
+export async function transact<T>(db: Database, idem: Idem | null, now: Date, sleep: (ms: number) => Promise<void>, work: (tx: DbExecutor) => Promise<T>): Promise<Replayable<T>> {
   if (idem) {
     const existing = await replayOf<T>(db, idem, now);
     if (existing) return existing;
@@ -169,6 +170,8 @@ export async function holdQuote(db: Database, ctx: Ctx, id: string, input: unkno
         throw new AdminError("INVENTORY_BLOCKED", "A placement on this quote is not eligible for new commitments (an approval may have expired or the placement is paused). Nothing was held.");
       }
     }
+    // B5: an open incident on a placement blocks new holds for it.
+    await assertNoOpenIncident(tx, placementIds, "Nothing was held.");
 
     const expiresAt = holdExpiry(now, q.holdDurationHours);
     const rows: repo.NewHeld[] = [];
@@ -338,6 +341,7 @@ export async function confirmQuote(db: Database, ctx: Ctx, id: string, input: un
         throw new AdminError("INVENTORY_BLOCKED", "A placement on this quote is no longer eligible for commitments. Nothing was confirmed. The hold stays until it expires or is released.");
       }
     }
+    await assertNoOpenIncident(tx, sortedPlacementIds(lines.map((l) => l.placementId as string)), "Nothing was confirmed. The hold stays until it expires or is released.");
 
     const accepted = await quoteRepo.updateQuoteRow(tx, id, q.version, {
       status: "ACCEPTED",

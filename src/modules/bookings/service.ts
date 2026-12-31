@@ -12,6 +12,8 @@ import { quoteZodFields } from "@/modules/quotes/schema";
 import { isUuid } from "@/modules/leads/query";
 import type { StaffContext } from "@/modules/identity/access";
 import { bookingView } from "@/modules/reservations/service";
+import { isBlocked, type BookingStatus } from "./pure";
+import { openIncidentCountsByBooking } from "./repo";
 import { listBookingsSchema } from "./schema";
 import type { BookingDetail, BookingSummary } from "./types";
 
@@ -38,6 +40,7 @@ export async function listBookings(db: Database, ctx: Ctx, query: unknown): Prom
     const prev = live.get(i.bookingId);
     if (!prev || (i.state === "ISSUED" && prev.state !== "ISSUED") || (i.state === prev.state && i.issuedAt > prev.issuedAt)) live.set(i.bookingId, i);
   }
+  const incidentCounts = await openIncidentCountsByBooking(db, ids);
   const sums = await billingRepo.sumsOf(db, [...live.values()].map((i) => i.id));
   return rows.map((r): BookingSummary => {
     const inv = live.get(r.b.id) ?? null;
@@ -57,6 +60,7 @@ export async function listBookings(db: Database, ctx: Ctx, query: unknown): Prom
       paymentStatus: summary?.status ?? null,
       overpaid: summary?.overpaid ?? false,
       awaitingVerification: summary?.awaitingVerification ?? 0,
+      blocked: isBlocked(r.b.status as BookingStatus, incidentCounts.get(r.b.id) ?? 0),
     };
   });
 }

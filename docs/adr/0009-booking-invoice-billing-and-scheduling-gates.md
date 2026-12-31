@@ -33,3 +33,41 @@ Status: in progress for B5 (0.16.0). This file is extended by the later B5 featu
 ## Consequences
 - The runtime role needs no new privilege (the existing `GRANT ... ON ALL TABLES` must be re-run after 0006 for `payment_adjustment`).
 - The integration suite runs the billing tests on PostgreSQL 17 and 18, including the state machine and refund cap.
+
+# Part 2: booking lifecycle, gates, cancellation and incidents (migration 0007)
+
+## State machine
+- `CONFIRMED -> SCHEDULED -> LIVE -> COMPLETED`, and `CANCELLED` from CONFIRMED, SCHEDULED or LIVE. COMPLETED and CANCELLED are final. The table lives in `bookings/pure.ts` and the database repeats it (`booking_state_machine`, migration 0007) together with the record each move needs: a `booking_schedule` row before SCHEDULED, a `booking_activation` row before LIVE, a `booking_cancellation` row before CANCELLED.
+- `POST /api/v1/admin/bookings/:id/transition` takes `{ target, expectedVersion }` plus the target fields, and an optional `Idempotency-Key` (replay returns the first response with `Idempotent-Replay: true`; the same key with a different body is `IDEMPOTENCY_CONFLICT`). `POST .../cancel` is the same code path with its own schema. A stale version is 409, an illegal move is `INVALID_TRANSITION` (422), and a move that is legal but blocked is `TRANSITION_BLOCKED` (409) with `error.fields` holding one entry per blocker code. A rejected command writes nothing (the booking row is locked, version and state are checked, blockers are computed, and only then is anything written).
+- Blockers are computed from current data at read time inside the booking lock (`computeBlockers`), so they are never stored and cannot go stale. `GET /api/v1/admin/bookings/:id/operations` returns the allowed next moves with their blocker lists, the gates, the records, the incidents and the derived `blocked` flag for the UI.
+
+## Scheduling gates (to SCHEDULED, and re-checked for LIVE)
+1. **Payment**: the single ISSUED invoice is PAID by VERIFIED payments minus adjustments (derived status). A missing invoice (`INVOICE_MISSING`), a VOID invoice (`INVOICE_VOID`), PARTIAL, UNPAID and REFUNDED are all "not paid" (`PAYMENT_NOT_PAID`). REPORTED, REJECTED and REVERSED payments never count. The invoice row is locked during the move so a concurrent reversal waits. Lock order: booking, then invoice. A payment reversed after scheduling shows as a blocker for LIVE.
+2. **Creative**: port `creativeApprovedForBooking` (`bookings/ports.ts`).
+3. **Eligibility**: `isPlacementEligibleForCommitments` for every placement of the booking, at the moment of the move. An approval that expired or was revoked blocks (`PLACEMENT_NOT_ELIGIBLE`).
+4. **No open incident** on any of its placements (`OPEN_INCIDENT`).
+5. **Schedule readiness** (SCHEDULED only): an admin records the agreed operating window, an optional loop description and a device or playlist reference as free text. Decision: a small additive table `booking_schedule` (one row per booking, edited under the booking version) rather than booking columns, because the B1 booking row is immutable except for status and cancellation fields and the CMS (B8) will replace this table. No CMS integration.
+
+## Ports and manual records (B6 creative, B9 report and evidence)
+- The creative module does not exist until B6. The port reports "creative module not yet available" and **blocks** by default. The least risky bridge is an explicit admin command, `POST .../creative-approval`, that records "creative approved (manual record)" with a mandatory reason in the append-only table `booking_gate_record` and an audit event. It is never silent: the operations view shows `source: MANUAL_RECORD`. When B6 ships, flip `CREATIVE_MODULE_AVAILABLE`, make the port read the real approval, and the manual record is refused so it cannot bypass the real gate. Existing records stay as history.
+- Completion has the same shape: `reportEvidenceForBooking` blocks until B9, and `POST .../report-exception` records an audited exception with a reason (`gate = REPORT_EVIDENCE`, `kind = EXCEPTION`). Records are append-only; the latest counts; there is no revoke in this release (a wrong record is superseded by cancelling or by B6 and B9 replacing the ports).
+- Audit events say which gate, who and that a reason exists, never the reason text.
+
+## Activation and completion
+- LIVE is never automatic and never from a date. The admin sends `target: LIVE` with `activatedAt` (actual time, not in the future beyond 5 minutes) and an `evidenceNote`. The activation must fall on a date inside the contracted half open range (Africa/Accra), and today must also be inside it. The activation row records who confirmed, the actual time and the note. The same payment, creative, eligibility and incident checks run again.
+- COMPLETED needs the end date passed (Africa/Accra date is on or after the exclusive end date) and the report gate (port or exception). It does not look at payment or creative.
+
+## Cancellation and range splitting
+- Cancel needs a reason and a financial handling choice: `NO_REFUND_DUE` (no amount), `REFUND_REQUIRED` or `CREDIT` (amount in pesewas, above 0 and at most the verified net held on the ISSUED invoice). It is a recorded decision in `booking_cancellation`; money moves only through `payment_adjustment` (recorded separately by the existing refund command).
+- The reservation module owns release (`releaseFutureCommitments` in `reservations/repo.ts`). The release date is **tomorrow** (Africa/Accra), because today is in progress. COMMITTED ranges entirely before it stay COMMITTED; ranges entirely on or after it become RELEASED; a range that straddles it is shrunk in place to end at the release date and a RELEASED history row is inserted for the remainder (`splitCommittedRange`, pure, unit tested). Nothing is deleted. Units are locked first in hold order, then the rows, so a cancel cannot deadlock with a hold. The exclusion constraint only covers HELD and COMMITTED, so released dates can be held by another quote at once, and elapsed dates cannot.
+- The counts (released, kept, split) go to the cancellation row and the audit event.
+
+## Incidents
+- `POST /api/v1/admin/placements/:id/incidents` opens (cause, optional affected interval, optional response), `GET` lists, `POST /api/v1/admin/incidents/:id/resolve` resolves (response required, optional make-good decision NONE, MAKEGOOD or CREDIT; `resolved_by` is new in 0007). A RESOLVED incident is final and incidents are never deleted (database triggers).
+- Blocking: an OPEN incident on a placement blocks new holds, the confirm of an existing hold, and new SCHEDULED and LIVE moves of bookings on it. It is a separate check next to the readiness gate (`inventory/incident-guard.ts`), not part of `isPlacementEligibleForCommitments`, because that function also decides whether a placement may be quoted and listed, and an incident is a temporary operating condition. Committing writers take a shared per-placement advisory transaction lock before counting and open or resolve takes the exclusive one, so a hold cannot slip past an incident being opened. Advisory locks do not interact with the row locks the capacity editor takes, so there is no lock-order cycle.
+- A LIVE booking with an OPEN incident on one of its placements reads as `blocked: true`. This is derived by query (list and operations view), never a stored status. Incidents on a placement affect every booking on it regardless of the affected interval; the interval is informational in this release.
+- Approval expiry and revocation already block through the eligibility function; tests cover expiry at scheduling and at activation.
+
+## Consequences (part 2)
+- Migration 0007 is additive: four tables, `incident.resolved_by`, and triggers (`booking_state_machine`, append-only guards, `booking_schedule_immutable`, `incident_no_delete`, `incident_resolved_final`). The B1 test that moved a booking through statuses with raw SQL now inserts the records the database requires. Re-run the GRANT in docs/05 after applying it.
+- Left for FEAT-003 (UI) and later: pages and buttons that call these routes, the Operations counters, and the manual-record revoke if the founder wants one.

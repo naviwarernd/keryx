@@ -148,6 +148,7 @@ describe("recording payments", () => {
 
   it("a cancelled booking accepts no new payment report", async () => {
     const b = await book();
+    await q(`INSERT INTO booking_cancellation (booking_id, reason, financial_handling, release_from, released_reservations, kept_reservations, cancelled_by) VALUES ($1, 'SYNTHETIC', 'NO_REFUND_DUE', '2031-01-01', 0, 0, $2)`, [b.booking.id, admin.id]);
     await q(`UPDATE booking SET status = 'CANCELLED', cancelled_at = now(), cancellation_effective_at = now(), cancellation_reason = 'SYNTHETIC' WHERE id = $1`, [b.booking.id]);
     expect((await errOf(report(b.invoice.id, 100))).code).toBe("INVALID_TRANSITION");
   });

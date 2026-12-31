@@ -6,3 +6,4 @@ export * from "./tenancy";
 export * from "./commercial";
 export * from "./inventory";
 export * from "./delivery";
+export * from "./booking-ops";

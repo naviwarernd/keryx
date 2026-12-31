@@ -217,6 +217,8 @@ export const incident = pgTable(
     response: text("response"),
     makegoodDecision: text("makegood_decision", { enum: INCIDENT_DECISIONS }),
     decidedBy: text("decided_by").references(() => staff.userId, { onDelete: "restrict" }),
+    // B5: who resolved it.
+    resolvedBy: text("resolved_by").references(() => staff.userId, { onDelete: "restrict" }),
     createdBy: text("created_by")
       .notNull()
       .references(() => staff.userId, { onDelete: "restrict" }),

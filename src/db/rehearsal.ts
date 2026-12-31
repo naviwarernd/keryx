@@ -19,13 +19,20 @@ export type RehearsalStep = { name: string; status: "ok" | "NOT VERIFIED"; detai
 
 /** Release A triggers (migration 0001). The v0.11.0 schema is migrations 0000 + 0001. */
 export const RELEASE_A_TRIGGERS = ["audit_event_append_only", "audit_event_no_truncate", "lead_immutable_fields", "lead_note_append_only", "lead_note_no_truncate"];
-/** Release B triggers (migration 0003, plus inventory_unit_guard from 0004, the quote state machine from 0005 and the billing guards from 0006). */
+/** Release B triggers (migration 0003, plus inventory_unit_guard from 0004, the quote state machine from 0005 and the billing guards from 0006, the booking operations guards from 0007). */
 export const RELEASE_B_TRIGGERS = [
+  "booking_activation_append_only",
+  "booking_cancellation_append_only",
+  "booking_gate_record_append_only",
   "booking_immutable_fields",
   "booking_line_guard",
   "booking_line_immutable",
   "booking_requires_accepted_quote",
+  "booking_schedule_immutable",
+  "booking_state_machine",
   "creative_version_immutable",
+  "incident_no_delete",
+  "incident_resolved_final",
   "inventory_unit_guard",
   "invoice_immutable",
   "invoice_totals_match_quote",
@@ -47,7 +54,11 @@ export const EXPECTED_TRIGGERS = [...RELEASE_A_TRIGGERS, ...RELEASE_B_TRIGGERS].
 /** Release B tables added by migration 0002 (additive; empty after an upgrade). */
 export const RELEASE_B_TABLES = [
   "booking",
+  "booking_activation",
+  "booking_cancellation",
+  "booking_gate_record",
   "booking_line",
+  "booking_schedule",
   "creative_version",
   "delivery_event",
   "evidence",

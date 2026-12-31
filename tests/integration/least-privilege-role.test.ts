@@ -183,6 +183,22 @@ describe("least-privilege runtime role", () => {
     expect(await sqlState(rolePool.query(`UPDATE payment_adjustment SET amount_pesewas = 1`))).toBe(INTEGRITY);
   });
 
+  it("B5 booking operations write paths work for the restricted role and the state machine still fires", async () => {
+    const b = await insertBookingFixture(database.pool);
+    const t = (to: string) => rolePool.query(`UPDATE booking SET status = '${to}', version = version + 1 WHERE id = $1`, [b.bookingId]);
+    expect(await sqlState(t("SCHEDULED"))).toBe(INTEGRITY);
+    await rolePool.query(`INSERT INTO booking_schedule (booking_id, operating_window, device_reference, recorded_by) VALUES ($1, 'SYNTHETIC window', 'SYNTHETIC device', $2)`, [b.bookingId, b.staffId]);
+    await rolePool.query(`INSERT INTO booking_gate_record (booking_id, gate, kind, reason, recorded_by) VALUES ($1, 'CREATIVE_APPROVED', 'MANUAL_RECORD', 'SYNTHETIC', $2)`, [b.bookingId, b.staffId]);
+    await t("SCHEDULED");
+    expect(await sqlState(t("COMPLETED"))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`DELETE FROM booking_gate_record WHERE booking_id = $1`, [b.bookingId]))).toBe(INTEGRITY);
+    await rolePool.query(`INSERT INTO booking_activation (booking_id, activated_at, confirmed_by, evidence_note) VALUES ($1, now(), $2, 'SYNTHETIC')`, [b.bookingId, b.staffId]);
+    await t("LIVE");
+    expect(await sqlState(rolePool.query(`UPDATE booking_activation SET evidence_note = 'edited' WHERE booking_id = $1`, [b.bookingId]))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`TRUNCATE booking_activation CASCADE`))).toBe(PERMISSION_DENIED);
+    expect(await sqlState(rolePool.query(`DROP TRIGGER booking_state_machine ON booking`))).toBe(PERMISSION_DENIED);
+  });
+
   it("cannot reach the migration bookkeeping schema", async () => {
     expect(await sqlState(rolePool.query(`SELECT * FROM drizzle.__drizzle_migrations`))).toBe(PERMISSION_DENIED);
   });
