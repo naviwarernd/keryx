@@ -368,7 +368,7 @@ describe("reports: drafts, revisions, publish and immutability", () => {
     const inc = await insertRow(database.pool, "incident", { placement_id: sx.placementId, cause: "SYNTHETIC power cut", affected_from: "2031-01-02T09:00:00Z", affected_to: "2031-01-02T10:00:00Z", state: "RESOLVED", resolved_at: "2031-01-02T10:00:00Z", opened_at: "2031-01-02T09:00:00Z", created_by: sx.staffId });
     const d = await reports.createReportDraft(db(), A(), sx.bookingId, FULL, {}, { now: NOW });
     expect(d.snapshot.screen!.downtimeSeconds).toMatchObject({ status: "KNOWN", value: 3600 });
-    expect(d.snapshot.screen!.uptime).toMatchObject({ status: "KNOWN" });
+    expect(d.snapshot.screen!.uptime).toMatchObject({ status: "PARTIAL" });
     await insertRow(database.pool, "incident", { placement_id: sx.placementId, cause: "SYNTHETIC unknown interval", state: "OPEN", opened_at: "2031-01-03T09:00:00Z", created_by: sx.staffId });
     const d2 = await reports.createReportDraft(db(), A(), sx.bookingId, FULL, {}, { now: NOW });
     expect(d2.snapshot.screen!.downtimeSeconds).toMatchObject({ status: "PARTIAL", value: 3600 });
@@ -455,7 +455,7 @@ describe("portal visibility", () => {
     const out = await reports.listPublishedReports(db(), claim(owner), sx.bookingId);
     for (const r of out.reports) expect(Object.keys(r)).toEqual([...PORTAL_REPORT_KEYS]);
     const text = JSON.stringify(out);
-    for (const secret of [admin.id, sx.bookingId, sx.bookingLineId, sx.placementId, versionId, SENTINEL_COLUMN, SENTINEL_GAP, "SYNTH-DEVICE", "SYNTH-EVT", "event_id", sx.staffId, "published_by", "publishedBy"]) expect(text, secret).not.toContain(secret);
+    for (const secret of [admin.id, sx.bookingId, sx.bookingLineId, sx.placementId, versionId, SENTINEL_COLUMN, SENTINEL_GAP, "synthetic-cms", "sourceSystem", "fileSha256", "SYNTH-DEVICE", "SYNTH-EVT", "event_id", sx.staffId, "published_by", "publishedBy"]) expect(text, secret).not.toContain(secret);
     const keys: string[] = [];
     JSON.parse(text, function (k, v) {
       if (k) keys.push(k);
@@ -483,7 +483,7 @@ describe("B5 completion gate", () => {
   const ver = async (id: string) => Number((await q(`SELECT version FROM booking WHERE id = $1`, [id])).rows[0].version);
   const complete = (id: string) => async () => ops.transitionBooking(db(), A(), id, { target: "COMPLETED", expectedVersion: await ver(id) }, {}, { now: AFTER });
 
-  it("blocks completion without a published report or an exception, passes with either", async () => {
+  it("blocks completion without a published report or an exception, and a draft, a partial-period or an all-unavailable report does not open the gate", async () => {
     const a = await insertBookingFixture(database.pool, { format: "SCREEN", resolution_width_px: 1920, resolution_height_px: 1080, orientation: "LANDSCAPE", operating_hours_spec: JSON.stringify({ summary: "SYNTHETIC" }), capacity: 2 });
     await makeBookingLive(database.pool, a);
     expect(await reportEvidenceForBooking(db(), a.bookingId)).toMatchObject({ approved: false, source: "NONE" });
@@ -491,13 +491,22 @@ describe("B5 completion gate", () => {
     expect(blocked.code).toBe("TRANSITION_BLOCKED");
     expect(Object.keys(blocked.fields ?? {})).toContain("REPORT_EVIDENCE_NOT_APPROVED");
     // A DRAFT does not open the gate.
-    const d = await reports.createReportDraft(db(), A(), a.bookingId, { periodStart: "2031-01-01", periodEnd: "2031-01-07" }, {}, { now: NOW });
+    const d = await reports.createReportDraft(db(), A(), a.bookingId, { periodStart: "2031-01-01", periodEnd: "2031-01-08" }, {}, { now: NOW });
     expect(await reportEvidenceForBooking(db(), a.bookingId)).toMatchObject({ approved: false });
+    // Published for the whole contract, but every figure is unavailable (no logs): still blocked.
     await reports.publishReport(db(), A(), d.id, { expectedVersion: d.version });
-    expect(await reportEvidenceForBooking(db(), a.bookingId)).toMatchObject({ approved: true, source: "MODULE" });
-    const done = await complete(a.bookingId)();
-    expect(done.data.status).toBe("COMPLETED");
-    const view = await ops.getBookingOperations(db(), A(), a.bookingId, { now: AFTER });
+    expect(d.snapshot.screen!.completedPlays.status).toBe("UNAVAILABLE");
+    expect(await reportEvidenceForBooking(db(), a.bookingId)).toMatchObject({ approved: false, source: "NONE" });
+    expect((await errOf(complete(a.bookingId)())).code).toBe("TRANSITION_BLOCKED");
+  });
+  it("passes with a published report that spans the contract and states a figure, and not with a one-day period", async () => {
+    // sx has imported logs. Earlier tests published 2031-01-01..2031-01-07, one day short of the contract end (2031-01-08).
+    expect(await reportEvidenceForBooking(db(), sx.bookingId)).toMatchObject({ approved: false, source: "NONE" });
+    const d = await reports.createReportDraft(db(), A(), sx.bookingId, { periodStart: "2031-01-01", periodEnd: "2031-01-08" }, {}, { now: NOW });
+    expect(d.snapshot.screen!.completedPlays.status).not.toBe("UNAVAILABLE");
+    await reports.publishReport(db(), A(), d.id, { expectedVersion: d.version });
+    expect(await reportEvidenceForBooking(db(), sx.bookingId)).toMatchObject({ approved: true, source: "MODULE" });
+    const view = await ops.getBookingOperations(db(), A(), sx.bookingId, { now: AFTER });
     expect(view.reportEvidence).toMatchObject({ approved: true, source: "MODULE" });
   });
   it("keeps the audited exception: a reason is required and it passes the gate", async () => {
@@ -563,5 +572,27 @@ describe("authorization and hygiene", () => {
     const d = await reports.createReportDraft(db(), { userId: tmp.id }, sx.bookingId, { ...FULL, loopSeconds: 25 }, {}, { now: NOW });
     await deactivate(database, tmp.id);
     expect((await errOf(reports.publishReport(db(), { userId: tmp.id }, d.id, { expectedVersion: d.version }))).code).toBe("FORBIDDEN");
+  });
+});
+
+describe("import after a mapping fix", () => {
+  it("binds the token to the active mappings: fixing a device mapping and re-running the same file imports the rows", async () => {
+    const content = csvOf(["SYNTH-EVT-0900"], "SYNTH-DEVICE-9", "2031-01-03T09:00:00Z");
+    const before = await dry(content);
+    expect(before).toMatchObject({ rowsAccepted: 0, rejectCounts: { UNKNOWN_DEVICE: 1 } });
+    const first = (await svc.importDeliveryLog(db(), A(), req("apply", content, { previewToken: before.previewToken }), {}, { now: NOW })) as ImportResult;
+    expect(first).toMatchObject({ replayed: false, rowsInserted: 0 });
+    const m = await svc.createMapping(db(), A(), { kind: "DEVICE", sourceSystem: "synthetic-cms", deviceRef: "SYNTH-DEVICE-9", placementId: sx.placementId });
+    const after = await dry(content);
+    expect(after.rowsAccepted).toBe(1);
+    expect(after.previewToken).not.toBe(before.previewToken);
+    // The token from before the fix no longer applies.
+    expect((await errOf(svc.importDeliveryLog(db(), A(), req("apply", content, { previewToken: before.previewToken }), {}, { now: NOW }))).fields?.previewToken).toBeTruthy();
+    const second = (await svc.importDeliveryLog(db(), A(), req("apply", content, { previewToken: after.previewToken }), {}, { now: NOW })) as ImportResult;
+    expect(second).toMatchObject({ replayed: false, rowsInserted: 1 });
+    expect(second.batchId).not.toBe(first.batchId);
+    // The same state replays.
+    expect(await apply(content)).toMatchObject({ replayed: true, batchId: second.batchId });
+    await svc.deactivateMapping(db(), A(), m.id, { kind: "DEVICE" });
   });
 });

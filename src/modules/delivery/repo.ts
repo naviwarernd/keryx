@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gt, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, lte, or, sql } from "drizzle-orm";
 import type { DbExecutor } from "@/db/client";
 import { booking, bookingLine, creativeVersion, deliveryCoverage, deliveryCreativeMap, deliveryDeviceMap, deliveryEvent, evidence, fileAsset, incident, ingestionBatch, placement, report } from "@/db/schema";
 
@@ -264,7 +264,23 @@ export async function reportsOfBooking(executor: DbExecutor, bookingId: string, 
     .where(publishedOnly ? and(eq(report.bookingId, bookingId), eq(report.status, "PUBLISHED")) : eq(report.bookingId, bookingId))
     .orderBy(desc(report.periodStart), desc(report.revision), desc(report.id));
 }
+/**
+ * The B5 completion gate. A published report counts only when its period spans the whole contract (start to end) and it states at least one
+ * figure: completed plays or log coverage for a screen, days covered for a wall. A one-day report, or one where every figure is unavailable,
+ * does not pass; the audited exception (with a reason) remains the route for those cases.
+ */
 export async function hasPublishedReport(executor: DbExecutor, bookingId: string): Promise<{ publishedAt: Date } | null> {
-  const [row] = await executor.select({ publishedAt: report.publishedAt }).from(report).where(and(eq(report.bookingId, bookingId), eq(report.status, "PUBLISHED"))).orderBy(desc(report.publishedAt)).limit(1);
-  return row?.publishedAt ? { publishedAt: row.publishedAt } : null;
+  const [b] = await executor.select({ startDate: booking.startDate, endDate: booking.endDate }).from(booking).where(eq(booking.id, bookingId)).limit(1);
+  if (!b) return null;
+  const rows = await executor
+    .select({ publishedAt: report.publishedAt, snapshot: report.metricsSnapshot })
+    .from(report)
+    .where(and(eq(report.bookingId, bookingId), eq(report.status, "PUBLISHED"), lte(report.periodStart, b.startDate), gte(report.periodEnd, b.endDate)))
+    .orderBy(desc(report.publishedAt));
+  for (const r of rows) {
+    const snap = r.snapshot as { screen?: { completedPlays?: { status?: string }; coverageRatio?: { status?: string } } | null; wall?: { daysCovered?: { status?: string } } | null };
+    const states = [snap.screen?.completedPlays?.status, snap.screen?.coverageRatio?.status, snap.wall?.daysCovered?.status];
+    if (r.publishedAt && states.some((x) => x !== undefined && x !== "UNAVAILABLE")) return { publishedAt: r.publishedAt };
+  }
+  return null;
 }

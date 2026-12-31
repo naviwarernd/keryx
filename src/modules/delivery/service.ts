@@ -7,7 +7,7 @@ import { recordAuditEvent } from "@/modules/audit/repo";
 import type { StaffContext } from "@/modules/identity/access";
 import { isUuid } from "@/modules/leads/query";
 import { quoteZodFields } from "@/modules/quotes/schema";
-import { classifyRows, countRejects, missingMappedColumns, parseLog, previewTokenOf, sha256Text, type MatchContext } from "./import";
+import { classifyRows, countRejects, missingMappedColumns, parseLog, mappingStateHash, previewTokenOf, sha256Text, type MatchContext } from "./import";
 import * as repo from "./repo";
 import { createMappingSchema, deactivateMappingSchema, importRequestSchema, listBatchesSchema, type ImportRequest } from "./schema";
 import { CLOCK_SKEW_TOLERANCE_MS, IMPORT_LIMITS, type DeclaredCoverage, type ImportPreview, type ImportResult, type RejectCode } from "./types";
@@ -35,7 +35,7 @@ function normalizeCoverage(c: ImportRequest["coverage"]): DeclaredCoverage {
   };
 }
 
-type Prepared = { request: ImportRequest; coverage: DeclaredCoverage; fileSha256: string; token: string; records: Array<Record<string, string> | null> };
+type Prepared = { request: ImportRequest; coverage: DeclaredCoverage; fileSha256: string; lockKey: string; records: Array<Record<string, string> | null> };
 
 function prepare(input: unknown): Prepared {
   const parsed = importRequestSchema.safeParse(input);
@@ -48,7 +48,7 @@ function prepare(input: unknown): Prepared {
   if (missing.length) throw invalid({ mapping: `The file has no column named ${missing.map((m) => `"${m}"`).join(", ")}.` });
   const coverage = normalizeCoverage(request.coverage);
   const fileSha256 = sha256Text(request.content);
-  return { request, coverage, fileSha256, token: previewTokenOf(fileSha256, request.mapping, coverage), records: log.rows };
+  return { request, coverage, fileSha256, lockKey: previewTokenOf(fileSha256, request.mapping, coverage, ""), records: log.rows };
 }
 
 /** Loads the mappings and bookings the rows can match, then classifies every row. Reads only. */
@@ -56,13 +56,14 @@ async function classify(executor: DbExecutor, p: Prepared, nowMs: number) {
   const { mapping } = p.request;
   const devices = await repo.activeDevices(executor, mapping.sourceSystem);
   const creatives = await repo.activeCreatives(executor, mapping.sourceSystem);
+  const token = previewTokenOf(p.fileSha256, mapping, p.coverage, mappingStateHash(devices, creatives));
   const placementIds = [...new Set(devices.values())];
   const lines = (await repo.countableLines(executor, placementIds)).map((l) => ({ id: l.id, bookingId: l.bookingId, placementId: l.placementId, startMs: dateMs(l.startDate), endMs: dateMs(l.endDate), bookingStatus: l.bookingStatus }));
   const eventIds = p.records.flatMap((r) => (r && r[mapping.columns.eventId] ? [r[mapping.columns.eventId]!.trim()] : []));
   const existing = await repo.existingEventKeys(executor, mapping.sourceSystem, [...new Set(eventIds)]);
   const gaps = p.coverage.gaps.map((g) => [Date.parse(g.from), Date.parse(g.to)] as const);
   const ctx: MatchContext = { nowMs, devices, creatives, lines, existing, coverage: { startMs: Date.parse(p.coverage.start), endMs: Date.parse(p.coverage.end), gaps } };
-  return { rows: classifyRows(p.records, mapping, ctx), devices, lines };
+  return { rows: classifyRows(p.records, mapping, ctx), devices, lines, token };
 }
 
 const rejectRows = (rows: ReturnType<typeof classifyRows>) => rows.flatMap((r) => ("code" in r ? [{ row: r.row, code: r.code }] : []));
@@ -83,7 +84,7 @@ export async function importDeliveryLog(db: Database, ctx: Ctx, input: unknown, 
   if (p.request.mode === "dry_run") {
     return db.transaction(async (tx) => {
       await assertActiveAdmin(tx, ctx);
-      const { rows } = await classify(tx, p, now.getTime());
+      const { rows, token } = await classify(tx, p, now.getTime());
       const s = summarize(rows);
       return {
         mode: "dry_run",
@@ -96,18 +97,18 @@ export async function importDeliveryLog(db: Database, ctx: Ctx, input: unknown, 
         rejectCounts: s.counts,
         rejectedSamples: s.rejected.slice(0, IMPORT_LIMITS.maxSamples),
         coverage: { start: p.coverage.start, end: p.coverage.end, gaps: p.coverage.gaps.length, devices: p.coverage.deviceRefs },
-        previewToken: p.token,
+        previewToken: token,
       } satisfies ImportPreview;
     });
   }
-  if (p.request.previewToken !== p.token) throw invalid({ previewToken: "Run a dry run on this exact file, mapping and coverage first, then apply with its token." });
   return db.transaction(async (tx): Promise<ImportResult> => {
     await assertActiveAdmin(tx, ctx);
-    await repo.lockBatchKey(tx, p.token);
-    const prior = await repo.findBatchByKey(tx, p.token);
+    await repo.lockBatchKey(tx, p.lockKey);
+    const { rows, devices, lines, token } = await classify(tx, p, now.getTime());
+    if (p.request.previewToken !== token) throw invalid({ previewToken: "Run a dry run on this exact file, mapping, coverage and device and creative mappings first, then apply with its token. If a mapping changed since the dry run, run it again." });
+    const prior = await repo.findBatchByKey(tx, token);
     if (prior) return resultOf(prior, true, 0);
 
-    const { rows, devices, lines } = await classify(tx, p, now.getTime());
     const batchId = randomUUID();
     const accepted = rows.flatMap((r) => ("event" in r ? [r.event] : []));
     const inserted = await repo.insertEvents(
@@ -154,7 +155,7 @@ export async function importDeliveryLog(db: Database, ctx: Ctx, input: unknown, 
 
     const batch = await repo.insertBatch(tx, {
       id: batchId,
-      batchKey: p.token,
+      batchKey: token,
       sourceSystem: p.request.mapping.sourceSystem,
       fileSha256: p.fileSha256,
       format: p.request.format,
@@ -170,8 +171,7 @@ export async function importDeliveryLog(db: Database, ctx: Ctx, input: unknown, 
       createdBy: ctx.userId,
     });
     if (!batch) {
-      const existing = await repo.findBatchByKey(tx, p.token);
-      if (existing) return resultOf(existing, true, 0);
+      // Fail closed: the advisory lock makes this unreachable, and returning a replay here would commit events no batch refers to.
       throw new AdminError("VERSION_CONFLICT", "The import changed while it was applied. Run the dry run again.");
     }
     await repo.insertCoverage(tx, coverageRows);

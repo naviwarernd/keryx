@@ -293,10 +293,17 @@ function canonical(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
+/** Stable hash of the active device and creative mappings an import is classified against. */
+export function mappingStateHash(devices: ReadonlyMap<string, string>, creatives: ReadonlyMap<string, unknown>): string {
+  return sha256Text(canonical({ devices: [...devices].sort(([a], [b]) => (a < b ? -1 : 1)), creatives: [...creatives].sort(([a], [b]) => (a < b ? -1 : 1)) }));
+}
+
 /**
- * The preview token proves that apply sees exactly what the dry run saw: file bytes, mapping and declared coverage. It is also the batch key,
- * so applying the same input twice, or at the same time, writes one batch. It carries no authority; the admin session does.
+ * The preview token proves that apply sees exactly what the dry run saw: file bytes, mapping, declared coverage and the active device and creative
+ * mapping state. It is also the batch key, so applying the same input twice, or at the same time, writes one batch, while fixing a mapping and
+ * re-running the same file yields a new token and a new batch (rows already imported are duplicates). It is recomputable by anyone who has the
+ * input, so it is a consistency check and not proof that a dry run happened. It carries no authority; the admin session does.
  */
-export function previewTokenOf(fileSha256: string, mapping: ImportMapping, coverage: DeclaredCoverage): string {
-  return sha256Text(canonical({ v: 1, fileSha256, mapping, coverage }));
+export function previewTokenOf(fileSha256: string, mapping: ImportMapping, coverage: DeclaredCoverage, mappingState: string): string {
+  return sha256Text(canonical({ v: 2, fileSha256, mapping, coverage, mappingState }));
 }

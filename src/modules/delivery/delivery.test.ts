@@ -131,12 +131,13 @@ describe("mapping validation", () => {
   });
   it("makes the preview token depend on file, mapping and coverage", () => {
     const cov = { start: "2031-01-02T00:00:00.000Z", end: "2031-01-03T00:00:00.000Z", gaps: [], deviceRefs: [] };
-    const a = previewTokenOf("a".repeat(64), mapping, cov);
+    const a = previewTokenOf("a".repeat(64), mapping, cov, "m1");
     expect(a).toMatch(/^[0-9a-f]{64}$/);
-    expect(previewTokenOf("a".repeat(64), { ...mapping }, { ...cov })).toBe(a);
-    expect(previewTokenOf("b".repeat(64), mapping, cov)).not.toBe(a);
-    expect(previewTokenOf("a".repeat(64), { ...mapping, sourceSystem: "other" }, cov)).not.toBe(a);
-    expect(previewTokenOf("a".repeat(64), mapping, { ...cov, end: "2031-01-04T00:00:00.000Z" })).not.toBe(a);
+    expect(previewTokenOf("a".repeat(64), { ...mapping }, { ...cov }, "m1")).toBe(a);
+    expect(previewTokenOf("b".repeat(64), mapping, cov, "m1")).not.toBe(a);
+    expect(previewTokenOf("a".repeat(64), { ...mapping, sourceSystem: "other" }, cov, "m1")).not.toBe(a);
+    expect(previewTokenOf("a".repeat(64), mapping, { ...cov, end: "2031-01-04T00:00:00.000Z" }, "m1")).not.toBe(a);
+    expect(previewTokenOf("a".repeat(64), mapping, cov, "m2")).not.toBe(a);
   });
 });
 
@@ -250,7 +251,7 @@ describe("delivery metrics", () => {
     expect(m.coverageRatio).toMatchObject({ status: "KNOWN", value: 1 });
     expect(m.completedPlays).toMatchObject({ status: "KNOWN", value: 10_800 });
     expect(m.deliveryRate).toMatchObject({ status: "KNOWN", value: 1 });
-    expect(m.uptime).toMatchObject({ status: "KNOWN", value: 1 });
+    expect(m.uptime).toMatchObject({ status: "PARTIAL", value: 1 });
   });
   it("reproduces the 95% illustration (10,260 plays, 54,000 documented down seconds)", () => {
     // 2.5 documented down hours on each of 6 days is 54,000 s inside operating hours (5% of 1,080,000).
@@ -258,7 +259,8 @@ describe("delivery metrics", () => {
     const down = Array.from({ length: 6 }, (_, i) => ({ from: downFrom + i * 86_400_000, to: downFrom + i * 86_400_000 + 9000_000 }));
     const m = computeMetrics(base({ completedPlays: 10_260, devices: fullCoverage(), incidents: down }));
     expect(m.downtimeSeconds).toMatchObject({ status: "KNOWN", value: 54_000 });
-    expect(m.uptime).toMatchObject({ status: "KNOWN", value: 0.95 });
+    expect(m.downtimeSeconds.basis).toMatch(/other bookings/);
+    expect(m.uptime).toMatchObject({ status: "PARTIAL", value: 0.95 });
     expect(m.deliveryRate).toMatchObject({ status: "KNOWN", value: 0.95 });
   });
   it("floors scheduled plays per window and sums windows", () => {
@@ -292,6 +294,18 @@ describe("delivery metrics", () => {
     expect(m.completedPlays).toMatchObject({ status: "KNOWN", value: 0 });
     expect(m.deliveryRate).toMatchObject({ status: "KNOWN", value: 0 });
   });
+  it("never reports uptime from silence: full declared coverage, zero events and no incidents", () => {
+    const m = computeMetrics(base({ devices: fullCoverage(), completedPlays: 0, incidents: [] }));
+    expect(m.uptime).toMatchObject({ status: "UNAVAILABLE", value: null });
+    expect(m.downtimeSeconds).toMatchObject({ status: "PARTIAL", value: 0 });
+    expect(m.downtimeSeconds.basis).toMatch(/not proof/);
+  });
+  it("never marks uptime KNOWN, and subtracts incident time that lies outside declared coverage only once", () => {
+    const half: MetricsInput["devices"] = [{ deviceRef: "D1", intervals: [[day("2031-01-01"), day("2031-01-16")]] }];
+    const outside = { from: Date.parse("2031-01-20T09:00:00Z"), to: Date.parse("2031-01-20T10:00:00Z") };
+    const m = computeMetrics(base({ devices: half, completedPlays: 10, incidents: [outside] }));
+    expect(m.uptime).toMatchObject({ status: "PARTIAL", value: 0.5 });
+  });
   it("partial coverage gives a lower bound and no delivery rate, and discloses unknown time", () => {
     const half: MetricsInput["devices"] = [{ deviceRef: "D1", intervals: [[day("2031-01-01"), day("2031-01-16")]] }];
     const m = computeMetrics(base({ devices: half, completedPlays: 4000 }));
@@ -313,9 +327,9 @@ describe("delivery metrics", () => {
   it("counts only documented incident time inside operating hours and flags incidents without an interval", () => {
     const inHours = { from: Date.parse("2031-01-02T09:00:00Z"), to: Date.parse("2031-01-02T10:30:00Z") };
     const overnight = { from: Date.parse("2031-01-02T19:00:00Z"), to: Date.parse("2031-01-03T07:00:00Z") };
-    const k = computeMetrics(base({ devices: fullCoverage(), incidents: [inHours, overnight, { ...inHours }] }));
+    const k = computeMetrics(base({ devices: fullCoverage(), completedPlays: 5, incidents: [inHours, overnight, { ...inHours }] }));
     expect(k.downtimeSeconds).toMatchObject({ status: "KNOWN", value: 5400 });
-    const p = computeMetrics(base({ devices: fullCoverage(), incidents: [inHours, { from: Date.parse("2031-01-05T09:00:00Z"), to: null }] }));
+    const p = computeMetrics(base({ devices: fullCoverage(), completedPlays: 5, incidents: [inHours, { from: Date.parse("2031-01-05T09:00:00Z"), to: null }] }));
     expect(p.downtimeSeconds).toMatchObject({ status: "PARTIAL", value: 5400 });
     expect(p.uptime.status).toBe("PARTIAL");
   });

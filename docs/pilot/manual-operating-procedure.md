@@ -32,7 +32,7 @@ Status: procedure template mapped to the screens that exist in Keryx 0.19.0. It 
 | 7 | Record outages with cause and times. | `/admin/incidents` |
 | 8 | Create a report draft: period, actual loop seconds and operating windows. Metrics show KNOWN, PARTIAL or UNAVAILABLE with a basis. No logs shows "Delivery count unavailable", never 0. Publish when reviewed. A correction is a new revision. | `/admin/bookings/[id]`, Delivery, Reports |
 | 9 | The advertiser sees only published reports and can download an HTML or CSV summary. | `/portal/bookings/[id]?tab=delivery` |
-| 10 | Going to COMPLETED needs a published report, or an audited exception with a reason when no logs exist. | `/admin/bookings/[id]` |
+| 10 | Going to COMPLETED needs a published report covering the whole contract period with at least one figure, or an audited exception with a reason when no logs exist. | `/admin/bookings/[id]` |
 
 ## Log source evidence requirements
 Keep for each report, outside Keryx where needed: the original vendor export file (hash is stored on the batch), the date it was exported, the export settings, who exported it, device and playlist records, and site photos. Record in the batch the coverage window and known gaps exactly as the export shows them. Do not log or share raw rows. Keep contract evidence and approved aggregate summaries per the retention decision: FOUNDER TO COMPLETE.

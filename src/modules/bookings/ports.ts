@@ -13,7 +13,7 @@ import type { GatePortDto } from "./types";
  *  - creativeApprovedForBooking: with CREATIVE_STORAGE_MODE=off (the default) the creative module is unavailable and the port BLOCKS scheduling and
  *    going live; the only way through is the audited manual record (deprecated, ADR 0010). With the mode on, the gate passes only when every booking
  *    line has a current APPROVED creative_version whose asset is VERIFIED, and manual records are ignored and refused, so they cannot bypass it.
- *  - reportEvidenceForBooking (B9, ADR 0012): completion passes when a PUBLISHED delivery report exists for the booking, OR an admin recorded the
+ *  - reportEvidenceForBooking (B9, ADR 0012): completion passes when a PUBLISHED delivery report spans the whole contract and states at least one figure, OR an admin recorded the
  *    audited exception with a reason. The exception stays available because a real CMS may not produce usable logs. Otherwise completion is blocked.
  */
 export const REPORT_MODULE_AVAILABLE = true;
@@ -50,8 +50,8 @@ export async function creativeApprovedForBooking(executor: DbExecutor, bookingId
 
 export async function reportEvidenceForBooking(executor: DbExecutor, bookingId: string): Promise<GatePortDto> {
   const published = await hasPublishedReport(executor, bookingId);
-  if (published) return { approved: true, source: "MODULE", message: "A delivery report is published for this booking.", recordedAt: published.publishedAt };
+  if (published) return { approved: true, source: "MODULE", message: "A delivery report covering the whole contract period is published for this booking.", recordedAt: published.publishedAt };
   const rec = await latest(executor, bookingId, "REPORT_EVIDENCE");
   if (rec) return { approved: true, source: "EXCEPTION", message: "Report or evidence exception recorded by an admin, with a reason.", recordedAt: rec.createdAt };
-  return { approved: false, source: "NONE", message: "No delivery report is published for this booking. Publish a report, or an admin can record an exception with a reason.", recordedAt: null };
+  return { approved: false, source: "NONE", message: "No published delivery report covers the whole contract period with at least one figure. Publish one, or an admin can record an exception with a reason.", recordedAt: null };
 }

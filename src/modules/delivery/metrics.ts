@@ -7,11 +7,11 @@ import type { Metric, OperatingWindow, ReportMetrics, VendorAggregate, WallSumma
  *  completed plays   = unique validated completed events for the booking in the period (counted by the caller)
  *  coverage ratio    = declared log coverage over operating time, averaged over the expected devices
  *  downtime          = documented incident time inside operating time
- *  uptime            = (covered operating seconds minus documented downtime) / contracted operating seconds
+ *  uptime            = (covered operating seconds minus documented downtime) / contracted operating seconds, never better than PARTIAL
  *  delivery rate     = completed plays / scheduled plays, only when both are KNOWN
  *
  * Every figure carries a status (KNOWN, PARTIAL, UNAVAILABLE) and a plain-language basis. A missing figure is UNAVAILABLE with value null,
- * never 0. Uptime is never derived from missing events. Dates are Africa/Accra calendar dates; Accra is UTC+0 all year, so a date is UTC midnight.
+ * never 0. Uptime is never derived from missing events, and no figure here is positive evidence that a screen was on, so uptime is never KNOWN. Dates are Africa/Accra calendar dates; Accra is UTC+0 all year, so a date is UTC midnight.
  * There are no audience, viewer, impression or sales figures here, by design.
  */
 
@@ -149,11 +149,15 @@ export function computeMetrics(input: MetricsInput): ReportMetrics {
   // ---- downtime (documented incidents only)
   const documented = input.incidents.filter((i): i is { from: number; to: number } => i.from !== null && i.to !== null && i.to > i.from);
   const undocumented = input.incidents.length - documented.length;
-  const downtimeMs = totalMs(intersect(mergeIntervals(documented.map((i): Interval => [i.from, i.to])), operating));
+  const incidentIntervals = mergeIntervals(documented.map((i): Interval => [i.from, i.to]));
+  const downtimeMs = totalMs(intersect(incidentIntervals, operating));
+  const placementNote = "Incidents are recorded per placement, so they include any recorded while other bookings used it.";
   const downtimeSeconds: Metric =
     undocumented > 0
-      ? { status: "PARTIAL", value: Math.round(downtimeMs / 1000), unit: "seconds", basis: `Documented incident time inside ${timeLabel}. ${undocumented} incident${undocumented === 1 ? " has" : "s have"} no recorded interval and ${undocumented === 1 ? "is" : "are"} not counted.` }
-      : { status: "KNOWN", value: Math.round(downtimeMs / 1000), unit: "seconds", basis: input.incidents.length === 0 ? "No incidents were recorded for the placement in this period. Only documented downtime is counted." : `Documented incident time inside ${timeLabel}.` };
+      ? { status: "PARTIAL", value: Math.round(downtimeMs / 1000), unit: "seconds", basis: `Documented incident time inside ${timeLabel}. ${undocumented} incident${undocumented === 1 ? " has" : "s have"} no recorded interval and ${undocumented === 1 ? "is" : "are"} not counted. ${placementNote}` }
+      : input.incidents.length === 0
+        ? { status: "PARTIAL", value: 0, unit: "seconds", basis: "No incidents were recorded for the placement in this period. Nothing recorded is not proof that nothing happened. Only documented downtime is counted." }
+        : { status: "KNOWN", value: Math.round(downtimeMs / 1000), unit: "seconds", basis: `Documented incident time inside ${timeLabel}. ${placementNote}` };
 
   // ---- unknown time and uptime
   const coveredSeconds = Math.round(coveredMsSum / Math.max(deviceRefs.length, 1) / 1000);
@@ -165,14 +169,17 @@ export function computeMetrics(input: MetricsInput): ReportMetrics {
   let uptime: Metric;
   if (contracted === null || contracted <= 0) uptime = unavailable("ratio", "Uptime needs known contracted seconds.");
   else if (coverageRatio.status === "UNAVAILABLE") uptime = unavailable("ratio", "Uptime needs declared log coverage. Missing events are never taken as downtime or as uptime.");
+  else if (count === 0) uptime = unavailable("ratio", "Logs were declared for this period but contain no completed plays for this booking. Silence is not evidence that the screen was available, so no uptime is shown.");
   else {
-    const available = Math.max(0, coveredSeconds - (downtimeSeconds.value ?? 0));
-    const known = coverageRatio.status === "KNOWN" && downtimeSeconds.status === "KNOWN";
+    // Incident time is subtracted once, and only where it falls inside the declared coverage; time outside coverage is already unknown.
+    const coverageUnion = mergeIntervals(input.devices.flatMap((d) => d.intervals));
+    const downInCoverageMs = totalMs(intersect(intersect(incidentIntervals, operating), intersect(coverageUnion, operating)));
+    const available = Math.max(0, coveredSeconds - Math.round(downInCoverageMs / 1000));
     uptime = {
-      status: known ? "KNOWN" : "PARTIAL",
+      status: "PARTIAL",
       value: round4(available / contracted),
       unit: "ratio",
-      basis: known ? "Documented available scheduled seconds divided by contracted seconds." : `Documented available scheduled seconds divided by contracted seconds. ${unknownSeconds.value ?? 0} seconds are unknown and are not counted as available.`,
+      basis: `Lower bound: declared log seconds with completed plays recorded, minus documented incident time, divided by contracted seconds. No source states that the screen was on, so this is not a measured uptime. ${unknownSeconds.value ?? 0} seconds are unknown and are not counted as available.`,
     };
   }
 

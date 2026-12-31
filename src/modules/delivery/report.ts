@@ -172,9 +172,20 @@ async function authorizeMember(executor: DbExecutor, claim: MemberClaim): Promis
   if (!can(member.role, "VIEW_BOOKINGS")) throw new AdminError("FORBIDDEN", "Access denied.");
 }
 
+/** Customers see counts and gap intervals only; vendor system names and import file hashes stay internal. */
+function portalCoverage(raw: unknown): unknown {
+  const c = (raw ?? {}) as { batches?: Array<{ gaps?: Array<{ from: string; to: string }> }>; expectedDeviceCount?: number; devicesWithCoverageCount?: number };
+  return {
+    importCount: c.batches?.length ?? 0,
+    gaps: (c.batches ?? []).flatMap((b) => (b.gaps ?? []).map((g) => ({ from: g.from, to: g.to }))),
+    expectedDeviceCount: c.expectedDeviceCount ?? 0,
+    devicesWithCoverageCount: c.devicesWithCoverageCount ?? 0,
+  };
+}
+
 /** Explicit allowlist projection of a PUBLISHED row. */
 export function toPortalReportDto(r: repo.ReportRow, current: boolean): PortalReportDto {
-  const source: PortalReportDto = { id: r.id, revision: r.revision, current, periodStart: r.periodStart, periodEnd: r.periodEnd, generatedAt: r.generatedAt.toISOString(), publishedAt: (r.publishedAt ?? r.generatedAt).toISOString(), sourceCoverage: r.sourceCoverage, snapshot: r.metricsSnapshot as ReportSnapshot };
+  const source: PortalReportDto = { id: r.id, revision: r.revision, current, periodStart: r.periodStart, periodEnd: r.periodEnd, generatedAt: r.generatedAt.toISOString(), publishedAt: (r.publishedAt ?? r.generatedAt).toISOString(), sourceCoverage: portalCoverage(r.sourceCoverage), snapshot: r.metricsSnapshot as ReportSnapshot };
   return Object.fromEntries(PORTAL_REPORT_KEYS.map((k) => [k, source[k]])) as PortalReportDto;
 }
 

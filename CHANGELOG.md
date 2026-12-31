@@ -15,7 +15,10 @@ Release B, task B9 (delivery evidence, screen log import, reports) and the B8 do
 - `docs/pilot/` templates, `docs/adr/0012`, synthetic fixture `tests/fixtures/synthetic-screen-log.csv`, Playwright coverage and screenshots `docs/screenshots/delivery-*`.
 
 ### Changed
-- B5 report gate: LIVE to COMPLETED passes with a PUBLISHED report or the audited exception.
+- B5 report gate: LIVE to COMPLETED passes with a PUBLISHED report that spans the contract and states at least one figure, or the audited exception.
+- Report uptime is never KNOWN (at most PARTIAL, UNAVAILABLE when the logs hold no completed plays); zero recorded incidents is PARTIAL "none recorded".
+- The import preview token includes the active device and creative mapping state, so a rerun after a mapping fix imports the newly matchable rows.
+- Portal report `sourceCoverage` no longer carries vendor system names or file hashes.
 - Report basis text shows coverage percentages with two decimals instead of rounding a small ratio to 0%.
 
 ## [0.18.0] - 2026-12-31
