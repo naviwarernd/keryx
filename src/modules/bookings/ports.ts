@@ -2,22 +2,21 @@ import "server-only";
 import { and, desc, eq } from "drizzle-orm";
 import type { DbExecutor } from "@/db/client";
 import { bookingGateRecord } from "@/db/schema";
+import { getCreativeStorageMode, type CreativeStorageMode } from "@/lib/env";
+import { bookingCreativeGate } from "@/modules/creatives/repo";
 import type { GatePortDto } from "./types";
 
 /**
- * Ports for the two gates whose owning modules do not exist yet (Release B5).
+ * Ports for the two gates (Release B5, creative gate replaced in B6).
  *
- *  - creativeApprovedForBooking: the creative module arrives in B6. Until then the port reports "creative module not yet available" and BLOCKS
- *    scheduling and going live. The only way through is an admin recording "creative approved (manual record)" with a mandatory reason; the
- *    record is append-only and audited. Never silent: the source of the pass is always visible in the result.
- *  - reportEvidenceForBooking: report and evidence arrive in B9. Same shape: blocks completion by default; an admin can record an exception with a reason.
- *
- * When B6 or B9 ships, flip the availability constant, make the port read the real approval, and the manual record is refused
- * (`manualCreativeRecordAllowed`) so it cannot be used to bypass the real gate.
+ *  - creativeApprovedForBooking: with CREATIVE_STORAGE_MODE=off (the default) the creative module is unavailable and the port BLOCKS scheduling and
+ *    going live; the only way through is the audited manual record (deprecated, ADR 0010). With the mode on, the gate passes only when every booking
+ *    line has a current APPROVED creative_version whose asset is VERIFIED, and manual records are ignored and refused, so they cannot bypass it.
+ *  - reportEvidenceForBooking: report and evidence arrive in B9. Blocks completion by default; an admin can record an exception with a reason.
  */
-export const CREATIVE_MODULE_AVAILABLE = false;
 export const REPORT_MODULE_AVAILABLE = false;
-export const manualCreativeRecordAllowed = (): boolean => !CREATIVE_MODULE_AVAILABLE;
+/** Deprecated: the manual creative record exists only while creative storage is off. */
+export const manualCreativeRecordAllowed = (mode: CreativeStorageMode = getCreativeStorageMode()): boolean => mode === "off";
 export const reportExceptionAllowed = (): boolean => !REPORT_MODULE_AVAILABLE;
 
 async function latest(executor: DbExecutor, bookingId: string, gate: "CREATIVE_APPROVED" | "REPORT_EVIDENCE") {
@@ -30,9 +29,19 @@ async function latest(executor: DbExecutor, bookingId: string, gate: "CREATIVE_A
   return row ?? null;
 }
 
-export async function creativeApprovedForBooking(executor: DbExecutor, bookingId: string): Promise<GatePortDto> {
+export async function creativeApprovedForBooking(executor: DbExecutor, bookingId: string, mode: CreativeStorageMode = getCreativeStorageMode()): Promise<GatePortDto> {
+  if (mode !== "off") {
+    const gate = await bookingCreativeGate(executor, bookingId);
+    if (gate.covered) return { approved: true, source: "MODULE", message: "Every booking line has an approved, verified creative.", recordedAt: gate.recordedAt };
+    return {
+      approved: false,
+      source: "NONE",
+      message: gate.totalLines === 0 ? "The booking has no lines to cover." : `${gate.coveredLines} of ${gate.totalLines} booking lines have an approved, verified creative. Approve a creative in the creative review queue.`,
+      recordedAt: null,
+    };
+  }
   const rec = await latest(executor, bookingId, "CREATIVE_APPROVED");
-  if (rec) return { approved: true, source: "MANUAL_RECORD", message: "Creative approved (manual record by an admin, with a reason).", recordedAt: rec.createdAt };
+  if (rec) return { approved: true, source: "MANUAL_RECORD", message: "Creative approved (manual record by an admin, with a reason). Deprecated: manual records stop working once creative storage is enabled.", recordedAt: rec.createdAt };
   return { approved: false, source: "NONE", message: "Creative module not yet available. Scheduling is blocked until an admin records creative approval manually.", recordedAt: null };
 }
 

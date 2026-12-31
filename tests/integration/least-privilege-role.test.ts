@@ -7,8 +7,8 @@ import { parseEnv } from "../../src/lib/env";
 import { addNote, updateLead } from "../../src/modules/leads/admin-service";
 import { createLead } from "../../src/modules/leads/service";
 import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
-import { insertLead, insertStaff } from "./helpers/fixtures";
-import { insertBookingFixture, insertQuoteFixture, insertQuoteLine, insertUnit } from "./helpers/release-b";
+import { insertLead, insertStaff, PG } from "./helpers/fixtures";
+import { insertBookingFixture, insertQuoteFixture, insertQuoteLine, insertUnit, insertUser } from "./helpers/release-b";
 
 /**
  * The recommended runtime role (see docs/05-deployment-and-qa.md): LOGIN, no ownership, no DDL, and only
@@ -181,6 +181,32 @@ describe("least-privilege runtime role", () => {
     await rolePool.query(`INSERT INTO payment_adjustment (invoice_id, payment_record_id, kind, amount_pesewas, reason, recorded_by) VALUES ($1, $2, 'REFUND', 100, 'SYNTHETIC', $3)`, [inv.id, pay.id, b.staffId]);
     expect(await sqlState(rolePool.query(`INSERT INTO payment_adjustment (invoice_id, payment_record_id, kind, amount_pesewas, reason, recorded_by) VALUES ($1, $2, 'REFUND', 501, 'SYNTHETIC', $3)`, [inv.id, pay.id, b.staffId]))).toBe(INTEGRITY);
     expect(await sqlState(rolePool.query(`UPDATE payment_adjustment SET amount_pesewas = 1`))).toBe(INTEGRITY);
+  });
+
+  it("B6 creative write paths work for the restricted role, purge deletes only unreferenced assets, and the immutability and scan gate hold", async () => {
+    const b = await insertBookingFixture(database.pool);
+    const one = async (sql: string, params: unknown[] = []) => (await rolePool.query(sql, params)).rows[0] as Record<string, string>;
+    const user = await one(`SELECT id FROM "user" LIMIT 1`).catch(() => null);
+    const uid = user?.id ?? (await insertUser(database.pool));
+    const asset = await one(
+      `INSERT INTO file_asset (organization_id, category, storage_key, mime, size_bytes, created_by, retention_until) VALUES ($1, 'CREATIVE', 'cr/role-test-1', 'image/png', 10, $2, now() + interval '7 days') RETURNING id`,
+      [b.orgId, uid],
+    );
+    // The scan gate holds for the restricted role: no VERIFIED creative bytes without a clean scan or an override.
+    expect(await sqlState(rolePool.query(`UPDATE file_asset SET status = 'VERIFIED', verified_at = now(), sha256 = $2 WHERE id = $1`, [asset.id, "a".repeat(64)]))).toBe("23514");
+    await rolePool.query(`UPDATE file_asset SET status = 'VERIFIED', verified_at = now(), sha256 = $2, scan_status = 'CLEAN', scanned_at = now() WHERE id = $1`, [asset.id, "a".repeat(64)]);
+    const v = await one(
+      `INSERT INTO creative_version (booking_id, version_no, file_asset_id, sha256, mime, width_px, height_px, status, uploaded_by, rights_ack_at) VALUES ($1, 1, $2, $3, 'image/png', 4, 3, 'IN_REVIEW', $4, now()) RETURNING id`,
+      [b.bookingId, asset.id, "a".repeat(64), uid],
+    );
+    await rolePool.query(`UPDATE creative_version SET status = 'REJECTED', decision_by = $2, decision_at = now(), rejection_reason = 'SYNTHETIC', version = version + 1 WHERE id = $1`, [v.id, b.staffId]);
+    expect(await sqlState(rolePool.query(`UPDATE creative_version SET sha256 = $2 WHERE id = $1`, [v.id, "b".repeat(64)]))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`DELETE FROM creative_version WHERE id = $1`, [v.id]))).toBe(INTEGRITY);
+    expect(PG.restrict).toContain(await sqlState(rolePool.query(`DELETE FROM file_asset WHERE id = $1`, [asset.id])));
+    const stale = await one(`INSERT INTO file_asset (organization_id, category, storage_key, mime, size_bytes, created_by, status, retention_until) VALUES ($1, 'CREATIVE', 'cr/role-test-2', 'image/png', 10, $2, 'REJECTED', now() - interval '1 day') RETURNING id`, [b.orgId, uid]);
+    expect((await rolePool.query(`DELETE FROM file_asset WHERE id = $1`, [stale.id])).rowCount).toBe(1);
+    expect(await sqlState(rolePool.query(`TRUNCATE file_asset CASCADE`))).toBe(PERMISSION_DENIED);
+    expect(await sqlState(rolePool.query(`DROP TRIGGER creative_version_immutable ON creative_version`))).toBe(PERMISSION_DENIED);
   });
 
   it("B5 booking operations write paths work for the restricted role and the state machine still fires", async () => {

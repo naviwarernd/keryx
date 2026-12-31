@@ -275,3 +275,20 @@ describe("CREATIVE_STORAGE_MODE env and adapter selection", () => {
     expect(selectMalwareScanner({ APP_ENV: "production", CREATIVE_STORAGE_MODE: "off" })).toBe("not-configured");
   });
 });
+
+describe("creativeCoverage (B5 gate)", () => {
+  it("a booking-wide approval covers every line, a line approval only its line, no lines never covers", async () => {
+    const { creativeCoverage } = await import("./pure");
+    expect(creativeCoverage(["a", "b"], [null]).covered).toBe(true);
+    expect(creativeCoverage(["a", "b"], ["a"])).toEqual({ covered: false, coveredLines: 1, totalLines: 2 });
+    expect(creativeCoverage(["a", "b"], ["a", "b"]).covered).toBe(true);
+    expect(creativeCoverage(["a"], []).covered).toBe(false);
+    expect(creativeCoverage([], [null]).covered).toBe(false);
+  });
+
+  it("only CONFIRMED, SCHEDULED and LIVE bookings accept uploads", async () => {
+    const { isUploadableBookingStatus } = await import("./pure");
+    expect(["CONFIRMED", "SCHEDULED", "LIVE"].every(isUploadableBookingStatus)).toBe(true);
+    expect(["COMPLETED", "CANCELLED", "", "live"].some(isUploadableBookingStatus)).toBe(false);
+  });
+});

@@ -248,3 +248,20 @@ export function inspectImage(bytes: Uint8Array, declaredMime: string): ImageInsp
 
   return isPng ? parsePng(bytes) : parseJpeg(bytes);
 }
+
+// ---------- booking gate coverage ----------
+
+/**
+ * Whether every booking line has a current approved creative. `approvedScopes` holds the booking line id of each APPROVED version whose
+ * asset is VERIFIED, or null for a booking-wide version (it covers every line). A booking with no lines is never covered.
+ */
+export function creativeCoverage(lineIds: readonly string[], approvedScopes: ReadonlyArray<string | null>): { covered: boolean; coveredLines: number; totalLines: number } {
+  const wide = approvedScopes.some((s) => s === null);
+  const specific = new Set(approvedScopes.filter((s): s is string => s !== null));
+  const coveredLines = lineIds.filter((id) => wide || specific.has(id)).length;
+  return { covered: lineIds.length > 0 && coveredLines === lineIds.length, coveredLines, totalLines: lineIds.length };
+}
+
+/** Booking states that accept a new creative upload. */
+export const UPLOADABLE_BOOKING_STATUSES = ["CONFIRMED", "SCHEDULED", "LIVE"] as const;
+export const isUploadableBookingStatus = (status: string): boolean => (UPLOADABLE_BOOKING_STATUSES as readonly string[]).includes(status);
