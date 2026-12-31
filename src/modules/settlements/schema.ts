@@ -24,7 +24,7 @@ export const createAgreementSchema = z
 
 export const createSettlementSchema = z.strictObject({ siteId: z.uuid(), period: monthSchema });
 export const recomputeSettlementSchema = z.strictObject({ expectedVersion: version });
-export const approveSettlementSchema = z.strictObject({ expectedVersion: version, expectedInputHash: z.string().regex(/^[0-9a-f]{64}$/, "Recompute before approving") });
+export const approveSettlementSchema = z.strictObject({ expectedVersion: version, expectedInputHash: z.string().regex(/^[0-9a-f]{64}$/, "Recompute before approving"), acknowledgeReportedPayments: z.boolean().optional() });
 export const newRevisionSchema = z.strictObject({ reason: text(500, "Enter why a correction is needed") });
 
 export const recordPayoutSchema = z

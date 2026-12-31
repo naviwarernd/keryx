@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { DbExecutor } from "@/db/client";
-import { booking, bookingActivation, bookingCancellation, bookingGateRecord, bookingLine, bookingSchedule, incident } from "@/db/schema";
+import { booking, bookingActivation, bookingCancellation, bookingGateRecord, bookingLine, bookingSchedule, incident, invoice, paymentAdjustment } from "@/db/schema";
 
 export type BookingRow = typeof booking.$inferSelect;
 export type ScheduleRow = typeof bookingSchedule.$inferSelect;
@@ -118,4 +118,14 @@ export async function openIncidentCountsByBooking(executor: DbExecutor, bookingI
     .groupBy(bookingLine.bookingId);
   for (const r of rows) out.set(r.bookingId, r.n);
   return out;
+}
+
+/** Total of the recorded refund or credit adjustments across every invoice of a booking (a reissued invoice keeps its own records). */
+export async function adjustmentTotalForBooking(executor: DbExecutor, bookingId: string, kind: "REFUND" | "CREDIT"): Promise<bigint> {
+  const [row] = await executor
+    .select({ total: sql<string>`coalesce(sum(${paymentAdjustment.amountPesewas}), 0)::text` })
+    .from(paymentAdjustment)
+    .innerJoin(invoice, eq(invoice.id, paymentAdjustment.invoiceId))
+    .where(and(eq(invoice.bookingId, bookingId), eq(paymentAdjustment.kind, kind)));
+  return BigInt(row?.total ?? "0");
 }

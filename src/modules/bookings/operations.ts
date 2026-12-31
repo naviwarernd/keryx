@@ -20,7 +20,7 @@ import { creativeApprovedForBooking, manualCreativeRecordAllowed, reportEvidence
 import { canTransition, computeBlockers, isBlocked, TRANSITIONS, type BlockerInput, type BookingStatus, withinContract } from "./pure";
 import * as repo from "./repo";
 import { cancelSchema, gateRecordSchema, recordScheduleSchema, transitionSchema, type TransitionInput } from "./schema";
-import type { BookingOperations, IncidentDto } from "./types";
+import type { BookingOperations, IncidentDto, RefundTrackingDto } from "./types";
 import { toIncidentDto } from "./incidents";
 
 /**
@@ -94,6 +94,15 @@ function blockedError(blockers: Array<{ code: string; message: string }>): Admin
   return new AdminError("TRANSITION_BLOCKED", "The booking cannot make this move yet. Nothing was changed.", Object.fromEntries(blockers.map((x) => [x.code, x.message])));
 }
 
+async function refundTrackingOf(executor: DbExecutor, bookingId: string, c: NonNullable<Awaited<ReturnType<typeof repo.findCancellation>>>): Promise<RefundTrackingDto | null> {
+  if (c.financialHandling === "NO_REFUND_DUE" || c.amountPesewas === null) return null;
+  const kind = c.financialHandling === "CREDIT" ? "CREDIT" : "REFUND";
+  const declared = BigInt(c.amountPesewas);
+  const recorded = await repo.adjustmentTotalForBooking(executor, bookingId, kind);
+  const state = recorded === declared ? "SETTLED" : recorded > declared ? "EXCEEDS" : "OUTSTANDING";
+  return { kind, declaredPesewas: declared.toString(), recordedPesewas: recorded.toString(), outstandingPesewas: (declared > recorded ? declared - recorded : 0n).toString(), state };
+}
+
 export async function buildOperations(executor: DbExecutor, b: repo.BookingRow, now: Date): Promise<BookingOperations> {
   const status = b.status as BookingStatus;
   const [schedule, creative, reportEvidence, activation, cancellation, placementIds] = await Promise.all([
@@ -108,6 +117,7 @@ export async function buildOperations(executor: DbExecutor, b: repo.BookingRow, 
   for (const target of TRANSITIONS[status]) {
     transitions.push({ target, blockers: target === "CANCELLED" ? [] : await blockersFor(executor, b, target, now) });
   }
+  const refundTracking = cancellation ? await refundTrackingOf(executor, b.id, cancellation) : null;
   const incidents: IncidentDto[] = (await repo.incidentsOfPlacements(executor, placementIds)).map(toIncidentDto);
   const open = incidents.filter((i) => i.state === "OPEN").length;
   return {
@@ -124,6 +134,7 @@ export async function buildOperations(executor: DbExecutor, b: repo.BookingRow, 
     activation: activation ? { activatedAt: activation.activatedAt, confirmedBy: activation.confirmedBy, evidenceNote: activation.evidenceNote } : null,
     cancellation: cancellation
       ? {
+          refundTracking,
           reason: cancellation.reason,
           financialHandling: cancellation.financialHandling,
           amountPesewas: cancellation.amountPesewas === null ? null : String(cancellation.amountPesewas),

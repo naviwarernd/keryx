@@ -1,5 +1,6 @@
 import "server-only";
 import type { Database, DbExecutor } from "@/db/client";
+import { paymentVerifyRequiresDifferentStaff } from "@/lib/env";
 import { AdminError } from "@/modules/admin/errors";
 import { assertActiveAdmin } from "@/modules/admin/authz";
 import { recordAuditEvent } from "@/modules/audit/repo";
@@ -34,7 +35,7 @@ import type { AdjustmentDto, InvoiceBilling, InvoiceDto, PaymentDto } from "./ty
  */
 
 type Ctx = Pick<StaffContext, "userId">;
-export type BillingDeps = { now?: Date };
+export type BillingDeps = { now?: Date; requireDifferentVerifier?: boolean };
 
 const STALE = "This record changed since you loaded it. Reload and try again.";
 const invalid = (fields: Record<string, string>) => new AdminError("VALIDATION_ERROR", "Review the fields", fields);
@@ -259,6 +260,9 @@ export async function verifyPayment(db: Database, ctx: Ctx, paymentId: string, i
     await assertActiveAdmin(tx, ctx);
     const { inv, pay } = await lockForDecision(tx, paymentId, d.expectedVersion, "REPORTED", "verify");
     if (inv.state !== "ISSUED") throw new AdminError("INVALID_TRANSITION", "This invoice is void. Reject the payment instead.");
+    if (pay.reportedBy === ctx.userId && (deps.requireDifferentVerifier ?? paymentVerifyRequiresDifferentStaff())) {
+      throw new AdminError("FORBIDDEN", "A different staff member must verify a payment you reported.");
+    }
     const bk = await repo.bookingState(tx, inv.bookingId);
     if (!bk || bk.status === "CANCELLED") throw new AdminError("INVALID_TRANSITION", "This booking is cancelled. Reject the payment instead; funds cannot be verified against a cancelled booking.");
     const row = await repo.updatePaymentRow(tx, paymentId, d.expectedVersion, { state: "VERIFIED", verifiedBy: ctx.userId, verifiedAt: now, clearanceRef: d.clearanceRef });

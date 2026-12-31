@@ -24,12 +24,14 @@ export class MemoryMediaStore implements PrivateMediaStore {
 
   /**
    * Stands in for the browser's direct upload to the store. The token must be unexpired, issued for upload, and scoped to exactly
-   * this asset, organization and key; the body must not exceed the token's size ceiling. Returns the verification outcome.
+   * this asset, organization and key; the body must not exceed the token's size ceiling, and the key must not hold an object yet. Returns the verification outcome.
    */
-  clientUpload(input: { token: string; assetId: string; organizationId: string; storageKey: string; bytes: Uint8Array; now: Date }): TokenVerification | { ok: false; reason: "TOO_LARGE" } {
+  clientUpload(input: { token: string; assetId: string; organizationId: string; storageKey: string; bytes: Uint8Array; now: Date }): TokenVerification | { ok: false; reason: "TOO_LARGE" | "ALREADY_UPLOADED" } {
     const verified = verifyToken(input.token, this.secret, input.now, { purpose: "upload", assetId: input.assetId, organizationId: input.organizationId, storageKey: input.storageKey });
     if (!verified.ok) return verified;
     if (input.bytes.length > verified.claims.maxBytes) return { ok: false, reason: "TOO_LARGE" };
+    // No-overwrite semantics (ADR 0014): a token writes its key once. A second write, even inside the token lifetime, cannot replace an object.
+    if (this.objects.has(input.storageKey)) return { ok: false, reason: "ALREADY_UPLOADED" };
     this.objects.set(input.storageKey, { bytes: Uint8Array.from(input.bytes), mime: verified.claims.mime, assetId: input.assetId, organizationId: input.organizationId });
     return verified;
   }

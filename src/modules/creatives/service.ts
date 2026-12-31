@@ -1,5 +1,6 @@
 import "server-only";
 import type { Database, DbExecutor } from "@/db/client";
+import { creativeApproveRequiresDifferentStaff } from "@/lib/env";
 import { AdminError } from "@/modules/admin/errors";
 import { assertActiveAdmin } from "@/modules/admin/authz";
 import { recordAuditEvent } from "@/modules/audit/repo";
@@ -20,7 +21,7 @@ import { ALLOWED_CREATIVE_MIMES, MAX_CREATIVE_IMAGE_BYTES, RIGHTS_ACK_TEXT_VERSI
  */
 
 export type MemberClaim = { userId: string; organizationId: string };
-export type CreativeDeps = { now?: Date; runtime?: CreativeRuntime | null; config?: CreativeConfig };
+export type CreativeDeps = { now?: Date; runtime?: CreativeRuntime | null; config?: CreativeConfig; requireDifferentApprover?: boolean };
 type Options = { requestId?: string };
 type Staff = Pick<StaffContext, "userId">;
 
@@ -153,7 +154,7 @@ export async function requestUploadToken(db: Database, member: MemberClaim, book
 type Completion = { kind: "version"; version: repo.VersionRow; asset: repo.AssetRow } | { kind: "rejected"; reason: keyof typeof REJECT_MESSAGES } | { kind: "missing" };
 
 /**
- * Completion: verifies the object exists, its size, magic bytes, real dimensions and sha256, runs the scan, then moves
+ * Completion (single-use per asset): verifies the object exists, its size, magic bytes, real dimensions and sha256, runs the scan, then moves
  * UPLOADING to QUARANTINED and on to VERIFIED (clean scan) or REJECTED. An unscanned file stays QUARANTINED until an audited admin override.
  * A rejected upload is persisted (asset REJECTED, object deleted, audit row) and then reported as a validation error.
  */
@@ -176,9 +177,10 @@ export async function completeUpload(db: Database, member: MemberClaim, bookingI
     // The asset is bound to the booking and line it was requested for (ADR 0010). Any other booking or line, or an unbound asset, is indistinguishable from unknown.
     if (asset.bookingId !== bookingId || asset.bookingLineId !== (d.bookingLineId ?? null)) throw notFound();
     if (asset.status !== "UPLOADING") {
-      // Completion is idempotent once a version exists; a rejected or unknown asset is just gone for the caller.
+      // Completion is single-use (ADR 0014): an asset that already has a version cannot be completed again, so a reused token or a repeated call
+      // cannot swap the object under an existing version. A rejected or unknown asset is just gone for the caller.
       const existing = await repo.versionOfAsset(tx, asset.id);
-      if (existing && existing.bookingId === bookingId) return { kind: "version", version: existing, asset };
+      if (existing && existing.bookingId === bookingId) throw new AdminError("INVALID_TRANSITION", "This upload was already completed. Request a new upload to submit another file.");
       throw notFound();
     }
     const reject = async (reason: keyof typeof REJECT_MESSAGES, scan?: { status: "INFECTED" | "ERROR"; engine: string }): Promise<Completion> => {
@@ -340,6 +342,9 @@ export async function reviewCreative(db: Database, ctx: Staff, versionId: string
       return toStaffDto(updated, a);
     }
     if (!v.rightsAckAt) throw new AdminError("INVALID_TRANSITION", "The advertiser's rights acknowledgement is missing.");
+    if (a.scanOverrideBy === ctx.userId && (deps.requireDifferentApprover ?? creativeApproveRequiresDifferentStaff())) {
+      throw new AdminError("FORBIDDEN", "A different staff member must approve a creative whose scan you overrode.");
+    }
     if (!runtime || !(await bytesStillMatch(runtime, a, v.sha256))) throw new AdminError("INVALID_TRANSITION", "The stored file does not match its recorded hash. It cannot be approved.");
     const replaced = await repo.supersedeInScope(tx, v.bookingId, v.bookingLineId, "APPROVED", v.id);
     const updated = await repo.updateVersion(tx, v.id, v.version, { status: "APPROVED", decisionBy: ctx.userId, decisionAt: now, regulatoryClearanceRef: d.regulatoryClearanceRef });

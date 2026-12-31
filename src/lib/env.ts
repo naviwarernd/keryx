@@ -57,6 +57,11 @@ const envSchema = z
     CREATIVE_QUARANTINE_RETENTION_DAYS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(365).default(14)),
     // Lifetime of a scoped direct-upload token in seconds.
     CREATIVE_UPLOAD_TOKEN_TTL_SECONDS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(60).max(900).default(600)),
+    // Strict maker-checker (ADR 0014). Default false so a one-ADMIN pilot still works; recommended true in production once a second ADMIN exists.
+    // PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF: the staff user who reported a payment cannot verify it.
+    PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF: flag,
+    // CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF: the staff user who overrode a scan for a creative cannot approve that creative.
+    CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF: flag,
   })
   .superRefine((env, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -201,4 +206,14 @@ export function getCreativeStorageMode(source: Record<string, string | undefined
   if (raw === "vercel-blob") return "vercel-blob";
   if (raw === "test" && (appEnv === "development" || appEnv === "test")) return "test";
   return "invalid";
+}
+
+/** Strict maker-checker for payments. True only for the literal "true"; fails closed to the lenient default otherwise (ADR 0014). */
+export function paymentVerifyRequiresDifferentStaff(source: Record<string, string | undefined> = process.env): boolean {
+  return flag.parse(source.PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF) === true;
+}
+
+/** Strict separation for creatives: the admin who overrode a scan cannot also approve that file. True only for the literal "true" (ADR 0014). */
+export function creativeApproveRequiresDifferentStaff(source: Record<string, string | undefined> = process.env): boolean {
+  return flag.parse(source.CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF) === true;
 }

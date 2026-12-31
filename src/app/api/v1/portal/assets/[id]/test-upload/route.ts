@@ -37,6 +37,7 @@ export async function PUT(request: Request, { params }: Params): Promise<Respons
   if (declared > MAX_CREATIVE_IMAGE_BYTES) return jsonError(413, "PAYLOAD_TOO_LARGE", "The file is too large.", requestId);
   const bytes = new Uint8Array(await request.arrayBuffer());
   const result = (rt.store as MemoryMediaStore).clientUpload({ token, assetId: id, organizationId, storageKey: key, bytes, now: new Date() });
+  if (!result.ok && result.reason === "ALREADY_UPLOADED") return jsonError(409, "CONFLICT", "This upload target was already written.", requestId);
   if (!result.ok) return jsonError(result.reason === "TOO_LARGE" ? 413 : 401, result.reason === "TOO_LARGE" ? "PAYLOAD_TOO_LARGE" : "UNAUTHENTICATED", "The upload token was not accepted.", requestId);
   return new Response(null, { status: 204, headers: { "Cache-Control": "private, no-store", "X-Request-Id": requestId } });
 }
