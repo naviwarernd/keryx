@@ -1,5 +1,5 @@
 import "server-only";
-import { TURNSTILE_TEST_KEY, type Env } from "./env";
+import { TURNSTILE_TEST_KEY, type CreativeStorageMode, type Env } from "./env";
 
 /**
  * Selects the email and anti-spam adapters. Test adapters (log-only email, Turnstile dummy keys)
@@ -27,4 +27,27 @@ export function selectAntiSpamAdapter(env: AdapterEnv): AntiSpamAdapterKind {
   const isTest = !!env.TURNSTILE_SECRET_KEY && TURNSTILE_TEST_KEY.test(env.TURNSTILE_SECRET_KEY);
   if (isTest && env.APP_ENV === "production") throw new TestAdapterInProductionError("Turnstile");
   return isTest ? "test" : "turnstile";
+}
+
+export type CreativeStorageAdapterKind = "test" | "vercel-blob";
+export type MalwareScannerKind = "test" | "not-configured";
+
+/**
+ * Creative storage adapter. null means storage is off (upload and download disabled, fail closed).
+ * The in-memory test adapter holds bytes in process memory with no durability, so it is refused everywhere except development and test.
+ */
+export function selectCreativeStorageAdapter(env: Pick<Env, "APP_ENV"> & { CREATIVE_STORAGE_MODE: CreativeStorageMode }): CreativeStorageAdapterKind | null {
+  if (env.CREATIVE_STORAGE_MODE === "off") return null;
+  if (env.CREATIVE_STORAGE_MODE === "test" && env.APP_ENV !== "development" && env.APP_ENV !== "test") {
+    throw new TestAdapterInProductionError("creative storage");
+  }
+  return env.CREATIVE_STORAGE_MODE;
+}
+
+/**
+ * Malware scanner. No real scanner is wired (ADR 0010), so everything except the test adapter reports "not configured",
+ * and a not-configured scanner never releases an asset from quarantine.
+ */
+export function selectMalwareScanner(env: Pick<Env, "APP_ENV"> & { CREATIVE_STORAGE_MODE: CreativeStorageMode }): MalwareScannerKind {
+  return selectCreativeStorageAdapter(env) === "test" ? "test" : "not-configured";
 }

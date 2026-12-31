@@ -191,7 +191,7 @@ export async function recordGateRecord(db: Database, ctx: Ctx, id: string, gate:
   return transact(db, idem, now, deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), async (tx) => {
     await assertActiveAdmin(tx, ctx);
     const b = await lockedBooking(tx, id, d.expectedVersion);
-    if (gate === "CREATIVE_APPROVED" && !manualCreativeRecordAllowed()) throw new AdminError("INVALID_TRANSITION", "The creative module is available. Approve the creative there.");
+    if (gate === "CREATIVE_APPROVED" && !manualCreativeRecordAllowed()) throw new AdminError("INVALID_TRANSITION", "Manual creative records are deprecated and disabled while creative storage is enabled. Approve the creative in the creative review queue.");
     if (gate === "REPORT_EVIDENCE" && !reportExceptionAllowed()) throw new AdminError("INVALID_TRANSITION", "The reporting module is available. Approve the report or evidence there.");
     if (b.status === "COMPLETED" || b.status === "CANCELLED") throw new AdminError("INVALID_TRANSITION", `This booking is ${b.status.toLowerCase()}. Nothing can be recorded.`);
     await repo.insertGateRecord(tx, { bookingId: id, gate, kind: gate === "CREATIVE_APPROVED" ? "MANUAL_RECORD" : "EXCEPTION", reason: d.reason, recordedBy: ctx.userId });

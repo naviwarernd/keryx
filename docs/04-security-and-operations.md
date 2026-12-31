@@ -131,3 +131,7 @@ The shared admin route wrapper (`src/modules/admin/http.ts`, `rate-limit.ts`) li
 | `pnpm test:e2e` | 122 passed, 34 skipped (screenshot specs, run only with `SCREENSHOTS=1`) |
 | `pnpm security:audit` | no known vulnerabilities (production) |
 | `pnpm security:secrets` | 256 files, 12 patterns, no matches |
+
+### Creative storage and upload (B6, 0.17.0)
+
+Implemented as in `docs/adr/0010`: scoped short-lived upload token, direct upload, magic byte, dimension and SHA-256 inspection, JPEG and PNG up to 10 MB only, MP4 and SVG refused, quarantine with a scan gate that blocks by default, audited admin override, verified-only same-origin downloads with `nosniff` and `private, no-store`, no permanent public URL, bounded purge. Quarantine retention default 14 days is a proposal awaiting founder approval. **Not verified:** real Vercel Blob and real malware scanning (only test adapters ran).

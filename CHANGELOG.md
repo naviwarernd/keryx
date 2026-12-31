@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.1] - 2026-12-31
+
+Review fixes for B6 (creative secure storage).
+
+### Fixed
+- Upload assets are bound to the booking and line requested at token time (migration `0009_release_b_creative_binding`). Completing under another booking or line answers 404.
+- An unrecognised or disallowed `CREATIVE_STORAGE_MODE` no longer re-enables the deprecated manual creative override. It reads as `invalid`: uploads disabled, B5 gate needs real approvals.
+- Staff creative download is rate limited (existing `admin_export` rule).
+
+### Documented
+- `vercel-blob` mode blocks scheduling until the adapter exists. Quarantined-with-version purge, inert `expires_at`, token overwrite, remote I/O in transactions and override separation of duties are accepted follow-ups (ADR 0010).
+
+## [0.17.0] - 2026-12-31
+
+Release B, task B6 (creative secure storage). Behind `ENABLE_PILOT_PORTAL` and `CREATIVE_STORAGE_MODE` (default `off`). Real Vercel Blob and real malware scanning were not exercised.
+
+### Added
+- `src/modules/creatives/`: `PrivateMediaStore` and `MalwareScanner` ports with test adapters (development and test only), JPEG and PNG inspection (magic bytes, real dimensions, SHA-256), scoped short-lived upload tokens, quarantine and scan gate with audited admin override, immutable versions, review with rights and clearance, supersede on approve, verified-only downloads, bounded purge and `GET /api/cron/purge-creatives` (migration `0008_release_b_creative_storage`).
+- Portal API: upload token, completion and asset download. Admin API: list, review, scan override, download and purge.
+- Staff page `/admin/creatives` and creative status on the booking page. Playwright specs, axe, keyboard, overflow and synthetic screenshots.
+- Env: `CREATIVE_STORAGE_MODE`, `CREATIVE_ALLOW_MP4` (true is rejected), `CREATIVE_QUARANTINE_RETENTION_DAYS` (default 14, awaiting founder approval), `CREATIVE_UPLOAD_TOKEN_TTL_SECONDS`.
+- `docs/adr/0010`.
+
+### Changed
+- The B5 creative gate now needs an APPROVED version on a VERIFIED asset for every line. The manual creative record is deprecated and refused when `CREATIVE_STORAGE_MODE` is not `off`.
+
+### Known gaps
+- No Vercel Blob adapter (`@vercel/blob` not installed, API not verified); `vercel-blob` mode answers 503 `STORAGE_DISABLED`.
+- No real scanner. MP4 is refused. No portal pages (B7).
+- Quarantined assets that have a version are never purged. `creative_version.expires_at` is not set.
+
 ## [0.16.0] - 2026-12-31
 
 Release B, task B5 (booking and invoice admin). Behind `ENABLE_PILOT_PORTAL` (development, test and preview only). No payment provider, no money movement, no creatives, reports or portal pages yet.

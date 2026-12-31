@@ -1,0 +1,40 @@
+import { getCreativeRuntime } from "@/modules/creatives/runtime";
+import { MemoryMediaStore } from "@/modules/creatives/storage";
+import { flagOff } from "@/modules/organizations/http";
+import { jsonError, newRequestId } from "@/modules/admin/http";
+import { MAX_CREATIVE_IMAGE_BYTES } from "@/modules/creatives/types";
+import { getDb } from "@/db/client";
+import { organizationOfAsset } from "@/modules/creatives/http";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type Params = { params: Promise<{ id: string }> };
+
+/**
+ * TEST ADAPTER ONLY. Stands in for the browser's direct upload to the private store when CREATIVE_STORAGE_MODE=test (APP_ENV development or test).
+ * Authorization is the scoped upload token (Authorization: Bearer), exactly as with the real store: no session is used. With any other
+ * mode, or with the portal flag off, this route does not exist (404).
+ */
+export async function PUT(request: Request, { params }: Params): Promise<Response> {
+  const requestId = newRequestId();
+  const { id } = await params;
+  if (flagOff()) return jsonError(404, "NOT_FOUND", "Not found.", requestId);
+  let rt;
+  try {
+    rt = getCreativeRuntime();
+  } catch {
+    rt = null;
+  }
+  if (!rt || !(rt.store instanceof MemoryMediaStore)) return jsonError(404, "NOT_FOUND", "Not found.", requestId);
+  const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+  const key = new URL(request.url).searchParams.get("key");
+  const organizationId = await organizationOfAsset(getDb(), id);
+  if (!token || !key || !organizationId) return jsonError(401, "UNAUTHENTICATED", "A valid upload token is required.", requestId);
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_CREATIVE_IMAGE_BYTES) return jsonError(413, "PAYLOAD_TOO_LARGE", "The file is too large.", requestId);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  const result = rt.store.clientUpload({ token, assetId: id, organizationId, storageKey: key, bytes, now: new Date() });
+  if (!result.ok) return jsonError(result.reason === "TOO_LARGE" ? 413 : 401, result.reason === "TOO_LARGE" ? "PAYLOAD_TOO_LARGE" : "UNAUTHENTICATED", "The upload token was not accepted.", requestId);
+  return new Response(null, { status: 204, headers: { "Cache-Control": "private, no-store", "X-Request-Id": requestId } });
+}

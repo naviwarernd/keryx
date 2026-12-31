@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, request as playwrightRequest, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
 import { Pool } from "pg";
+import { makePng } from "../../../src/modules/creatives/fixtures";
 
 // All data here is synthetic and lives only in a disposable test database. Nothing is shown on the real site.
 export const CATALOG_DB_FILE = ".e2e-catalog-db.json";
@@ -271,4 +272,75 @@ export async function verifyFirstPayment(page: Page): Promise<void> {
   await form.getByLabel(/I saw these funds as cleared/).check();
   await form.getByRole("button", { name: "Verify payment" }).click();
   await expect(page.getByTestId("booking-notice")).toContainText("Payment verified");
+}
+
+// ---------------------------------------------------------------- Release B6 creatives (APP_ENV=test, in-memory test store, no network)
+
+/** The booking id from a booking page URL such as /admin/bookings/<uuid>. */
+export const bookingIdFromUrl = (url: string): string => url.split("/admin/bookings/")[1]?.split("?")[0] ?? "";
+
+export async function organizationOfBookingRow(file: string, bookingId: string): Promise<string> {
+  const row = (await pool(file).query<{ organization_id: string }>("select organization_id from booking where id = $1", [bookingId])).rows[0];
+  if (!row) throw new Error("no booking");
+  return row.organization_id;
+}
+
+/** Seeds a synthetic advertiser member of an organization and returns an API context that carries its session cookie. */
+export async function memberApi(file: string, organizationId: string, role: "ADVERTISER_ADMIN" | "ADVERTISER_VIEWER" = "ADVERTISER_ADMIN"): Promise<APIRequestContext> {
+  const out = execFileSync("pnpm", ["exec", "tsx", "--conditions", "react-server", "scripts/e2e-seed-session.ts", "member", "-", organizationId, role], {
+    env: { ...process.env, APP_ENV: "test", E2E_DB_INFO_FILE: file },
+    encoding: "utf8",
+  });
+  const s = JSON.parse(out.trim().split("\n").pop() ?? "") as { name: string; value: string };
+  const origin = dbInfo(file).origin;
+  return playwrightRequest.newContext({ baseURL: origin, extraHTTPHeaders: { cookie: `${s.name}=${encodeURIComponent(s.value)}`, origin } });
+}
+
+/** A valid synthetic PNG generated in code (not a real advertiser file). Different sizes give different hashes. */
+export const syntheticPng = (width = 64, height = 48): Buffer => makePng(width, height);
+
+export type UploadResult = { tokenStatus: number; putStatus?: number; completeStatus?: number; versionId?: string; assetId?: string; code?: string };
+
+/** Direct-upload flow as the portal client would do it: token, PUT to the test store with the bearer token, complete. */
+export async function uploadCreative(api: APIRequestContext, bookingId: string, bytes: Buffer = syntheticPng(), mime = "image/png"): Promise<UploadResult> {
+  const token = await api.post(`/api/v1/portal/bookings/${bookingId}/creative/upload-token`, { data: { mime, sizeBytes: bytes.length, rightsAcknowledged: true } });
+  if (token.status() !== 201) return { tokenStatus: token.status() };
+  const issued = ((await token.json()) as { data: { assetId: string; storageKey: string; token: string } }).data;
+  const put = await api.put(`/api/v1/portal/assets/${issued.assetId}/test-upload?key=${encodeURIComponent(issued.storageKey)}`, {
+    headers: { authorization: `Bearer ${issued.token}`, "content-type": mime },
+    data: bytes,
+  });
+  if (put.status() !== 204) return { tokenStatus: 201, putStatus: put.status(), assetId: issued.assetId };
+  const done = await api.post(`/api/v1/portal/bookings/${bookingId}/creative/complete`, { data: { assetId: issued.assetId, rightsAcknowledged: true } });
+  const body = (await done.json()) as { data?: { id: string }; error?: { code: string } };
+  return { tokenStatus: 201, putStatus: 204, completeStatus: done.status(), assetId: issued.assetId, ...(body.data ? { versionId: body.data.id } : {}), ...(body.error ? { code: body.error.code } : {}) };
+}
+
+/** Uploads a synthetic PNG as a new advertiser admin of the booking's organization and returns the result. */
+export async function uploadAsNewMember(file: string, bookingId: string, bytes?: Buffer): Promise<UploadResult> {
+  const api = await memberApi(file, await organizationOfBookingRow(file, bookingId));
+  try {
+    return await uploadCreative(api, bookingId, bytes);
+  } finally {
+    await api.dispose();
+  }
+}
+
+/** Staff approves the first creative in review for a booking through /admin/creatives. */
+export async function approveCreativeInUi(page: Page, bookingReference: string): Promise<void> {
+  await page.goto("/admin/creatives");
+  const item = page.locator("li", { has: page.getByRole("link", { name: bookingReference }) }).filter({ has: page.getByRole("button", { name: "Approve" }) }).first();
+  await item.getByLabel(/Clearance reference/).fill("NOT_APPLICABLE");
+  await item.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByTestId("creative-notice")).toContainText("Creative approved");
+}
+
+/** Uploads a synthetic PNG for the booking and approves it, so the B5 creative gate passes with the real module. Page must be on the booking. */
+export async function approveCreativeForBooking(page: Page, file: string = CATALOG_DB_FILE): Promise<void> {
+  const url = page.url().split("?")[0] ?? "";
+  const reference = (await page.getByTestId("booking-heading").textContent()) ?? "";
+  const result = await uploadAsNewMember(file, bookingIdFromUrl(url));
+  expect(result.completeStatus).toBe(200);
+  await approveCreativeInUi(page, reference);
+  await page.goto(url);
 }

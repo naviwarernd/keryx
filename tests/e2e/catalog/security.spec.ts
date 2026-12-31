@@ -28,7 +28,17 @@ test("public pages, the placements API and the sitemap never expose private site
       return { path, text: await response.text() };
     }),
   );
-  expect(bodies.find((b) => b.path === "/api/v1/placements")?.text).toContain(f.title);
+  // The catalog is paged and the e2e database accumulates synthetic placements, so follow the cursor until the new one appears.
+  let listing = bodies.find((b) => b.path === "/api/v1/placements")?.text ?? "";
+  for (let cursor = (JSON.parse(listing) as { data: { nextCursor: string | null } }).data.nextCursor, pages = 0; cursor && !listing.includes(f.title) && pages < 20; pages += 1) {
+    const next = await request.get(`/api/v1/placements?cursor=${encodeURIComponent(cursor)}`);
+    expect(next.status()).toBe(200);
+    const text = await next.text();
+    bodies.push({ path: `/api/v1/placements?cursor=${pages}`, text });
+    listing += text;
+    cursor = (JSON.parse(text) as { data: { nextCursor: string | null } }).data.nextCursor;
+  }
+  expect(listing).toContain(f.title);
   for (const { path, text } of bodies) {
     for (const secret of [marker, internal, address, contact]) expect(text, `${path} leaks ${secret}`).not.toContain(secret);
     expect(text, path).not.toMatch(/private_address|privateAddress|private_contact|privateContact|internal_name|internalName|readiness_/i);
