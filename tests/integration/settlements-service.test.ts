@@ -292,6 +292,42 @@ describe("revisions", () => {
   });
 });
 
+describe("revision of a paid statement and zero due", () => {
+  it("shows what was already paid and caps the correction payout at the net remaining, so it cannot double-pay", async () => {
+    const f = await basic();
+    const d = (await create(f.siteId)).data.settlement!;
+    const a = (await svc.approveSettlement(db(), ctx(), d.id, { expectedVersion: d.version, expectedInputHash: d.inputHash }, {}, { now: AFTER })).data;
+    const paid = (await svc.recordPayout(db(), ctx(), a.id, { expectedVersion: a.version, method: "BANK", externalReference: "SYNTHETIC-REF-0001", paidOn: "2024-04-10", amountPesewas: 2000 }, {}, { now: AFTER })).data;
+    expect(paid.previouslyPaidPesewas).toBe("0");
+    expect(paid.netRemainingPesewas).toBe("2000");
+    const b2 = await statementBooking(database.pool, { staffId, orgId }, [{ placementId: f.screenId, media: 1_000 }]);
+    await verifiedPayment(database.pool, b2.invoiceId, staffId, 1_000, "2024-03-29T00:00:00Z");
+    const rev = await svc.createRevision(db(), ctx(), paid.settlement.id, { reason: "SYNTHETIC late receipt" });
+    expect(rev.settlement.amountDuePesewas).toBe("2200");
+    expect(rev.previouslyPaidPesewas).toBe("2000");
+    expect(rev.netRemainingPesewas).toBe("200");
+    const a2 = (await svc.approveSettlement(db(), ctx(), rev.settlement.id, { expectedVersion: rev.settlement.version, expectedInputHash: rev.settlement.inputHash }, {}, { now: AFTER })).data;
+    const body = (extra: Record<string, unknown> = {}) => ({ expectedVersion: a2.version, method: "BANK", externalReference: "SYNTHETIC-REF-0002", paidOn: "2024-04-11", amountPesewas: 200, ...extra });
+    await expect(svc.recordPayout(db(), ctx(), a2.id, body({ amountPesewas: 2200 }), {}, { now: AFTER })).rejects.toMatchObject({ fields: { amountPesewas: expect.any(String) } });
+    await expect(svc.recordPayout(db(), ctx(), a2.id, body({ amountPesewas: 100 }), {}, { now: AFTER })).rejects.toMatchObject({ fields: { partialReason: expect.any(String) } });
+    const done = await svc.recordPayout(db(), ctx(), a2.id, body(), {}, { now: AFTER });
+    expect(done.data.settlement.status).toBe("PAID");
+    expect(done.data.payout).toMatchObject({ amountPesewas: "200", partialReason: null });
+  });
+
+  it("a statement with nothing due can be approved, stays approved and refuses a payout with a clear message", async () => {
+    const f = await basic({ agreement: { shareBps: 0 } });
+    const d = (await create(f.siteId)).data.settlement!;
+    expect(d.amountDuePesewas).toBe("0");
+    const a = (await svc.approveSettlement(db(), ctx(), d.id, { expectedVersion: d.version, expectedInputHash: d.inputHash }, {}, { now: AFTER })).data;
+    expect(a.status).toBe("APPROVED");
+    await expect(svc.recordPayout(db(), ctx(), a.id, { expectedVersion: a.version, method: "BANK", externalReference: "SYNTHETIC-REF-0003", paidOn: "2024-04-11", amountPesewas: 1 }, {}, { now: AFTER })).rejects.toMatchObject({ code: "INVALID_TRANSITION", message: expect.stringContaining("Nothing remains to pay") });
+    const detail = await svc.getSettlement(db(), ctx(), a.id);
+    expect(detail.netRemainingPesewas).toBe("0");
+    expect(detail.settlement.status).toBe("APPROVED");
+  });
+});
+
 describe("authorization", () => {
   it("every method rejects non-staff and inactive staff and changes nothing", async () => {
     const f = await basic();

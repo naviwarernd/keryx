@@ -211,6 +211,10 @@ export type SettlementDetail = {
   snapshot: SettlementSnapshot | null;
   agreement: AgreementDto | null;
   payout: PayoutDto | null;
+  /** Payouts already recorded against earlier revisions of this site and month. Zero for revision 1. */
+  previouslyPaidPesewas: string;
+  /** Amount due minus previously paid. Zero or negative means no payout is needed (an overpayment, when negative, is settled by hand). */
+  netRemainingPesewas: string;
   /** DRAFT only: the result of recomputing now. `stale` is true when current inputs differ from the stored draft, so it must be recomputed before approval. */
   live: { inputHash: string; status: "OK" | "BLOCKED"; blockers: Blocker[]; stale: boolean } | null;
   revisions: Array<{ id: string; revision: number; status: SettlementStatus; amountDuePesewas: string }>;

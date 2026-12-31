@@ -30,7 +30,7 @@ import type {
 
 /**
  * Host statements (Release B10, ADR 0013). Staff only (ADMIN), re-authorized inside every transaction. Nothing here moves money: a payout is a
- * manual record of a transfer made outside the system. Hosts have no login and no email is sent.
+ * manual record of a transfer made outside the system. A revision is paid net of earlier payouts for the same month. Hosts have no login and no email is sent.
  *
  * Lifecycle: a DRAFT is recomputable. APPROVED snapshots every input (agreement, calculation, report reconciliation, hash) and is frozen by a database
  * trigger. PAID adds the manual payout record. A correction is a new revision that references the previous one. A blocked calculation never creates
@@ -368,7 +368,7 @@ export async function approveSettlement(db: Database, ctx: Ctx, id: string, inpu
       entityType: "settlement",
       entityId: id,
       action: "SETTLEMENT_APPROVED",
-      metadata: { siteId: row.siteId, revision: row.revision, hostAgreementId: updated.hostAgreementId!, shareBps: updated.shareBps, amountDuePesewas: String(updated.amountDuePesewas), inputHash: updated.inputHash!, calculatorVersion: updated.calculatorVersion!, includedPayments: computed.calculation.includedPaymentIds.length, version: updated.version },
+      metadata: { siteId: row.siteId, revision: row.revision, hostAgreementId: updated.hostAgreementId!, shareBps: updated.shareBps, amountDuePesewas: String(updated.amountDuePesewas), inputHash: updated.inputHash!, calculatorVersion: updated.calculatorVersion!, includedPayments: computed.calculation.includedPaymentIds.length, netRemainingPesewas: (BigInt(updated.amountDuePesewas) - (await repo.previouslyPaid(tx, updated))).toString(), version: updated.version },
       requestId: options.requestId,
     });
     return toSettlementDto(updated, site.internalName);
@@ -398,12 +398,14 @@ export async function recordPayout(db: Database, ctx: Ctx, id: string, input: un
     if (!row) throw notFound();
     if (row.version !== d.expectedVersion) throw new AdminError("VERSION_CONFLICT", STALE);
     if (row.status !== "APPROVED") throw new AdminError("INVALID_TRANSITION", row.status === "PAID" ? "A payout is already recorded for this statement." : "Approve the statement before recording a payout.");
-    const due = BigInt(row.amountDuePesewas);
-    if (due === 0n) throw new AdminError("INVALID_TRANSITION", "This statement has nothing due, so there is no payout to record.");
-    if (d.amountPesewas > due) throw invalid({ amountPesewas: "The payout cannot exceed the approved amount" });
+    // A correction revision is paid net of what earlier revisions of the same month already paid, so a manual payout cannot double-pay.
+    const paidBefore = await repo.previouslyPaid(tx, row);
+    const due = BigInt(row.amountDuePesewas) - paidBefore;
+    if (due <= 0n) throw new AdminError("INVALID_TRANSITION", "Nothing remains to pay on this statement (the amount due is zero or already paid by an earlier revision), so there is no payout to record. It stays approved.");
+    if (d.amountPesewas > due) throw invalid({ amountPesewas: "The payout cannot exceed the amount still due" });
     const partial = d.amountPesewas < due;
     const reason = d.partialReason?.trim() ?? "";
-    if (partial && !reason) throw invalid({ partialReason: "Explain why the payout is less than the approved amount" });
+    if (partial && !reason) throw invalid({ partialReason: "Explain why the payout is less than the amount still due" });
     const payout = await repo.insertPayout(tx, { settlementId: id, method: d.method, externalReference: d.externalReference, paidOn: d.paidOn, amountPesewas: Number(d.amountPesewas), partialReason: partial ? reason : null, recordedBy: ctx.userId });
     const updated = await repo.updateSettlement(tx, id, row.version, { status: "PAID", manualPaidRef: maskReference(d.externalReference), paidAt: now });
     if (!updated) throw new AdminError("VERSION_CONFLICT", STALE);
@@ -413,7 +415,7 @@ export async function recordPayout(db: Database, ctx: Ctx, id: string, input: un
       entityType: "settlement",
       entityId: id,
       action: "SETTLEMENT_PAYOUT_RECORDED",
-      metadata: { siteId: row.siteId, revision: row.revision, payoutId: payout.id, method: d.method, amountPesewas: d.amountPesewas.toString(), approvedAmountPesewas: due.toString(), partial, paidOn: d.paidOn, referenceTail: maskReference(d.externalReference), version: updated.version },
+      metadata: { siteId: row.siteId, revision: row.revision, payoutId: payout.id, method: d.method, amountPesewas: d.amountPesewas.toString(), approvedAmountPesewas: String(row.amountDuePesewas), previouslyPaidPesewas: paidBefore.toString(), netRemainingPesewas: due.toString(), partial, paidOn: d.paidOn, referenceTail: maskReference(d.externalReference), version: updated.version },
       requestId: options.requestId,
     });
     return updated.id;
@@ -441,8 +443,9 @@ export async function getSettlement(db: Database, ctx: Ctx, id: string): Promise
     const row = await repo.findSettlement(tx, id);
     if (!row) throw notFound();
     const site = await repo.findSite(tx, row.siteId);
-    const [payout, revisions, timeline, agreement] = await Promise.all([
+    const [payout, paidBefore, revisions, timeline, agreement] = await Promise.all([
       repo.payoutOf(tx, id),
+      repo.previouslyPaid(tx, row),
       repo.revisionsOf(tx, row.siteId, row.periodStart, row.periodEnd),
       repo.timelineOf(tx, id),
       row.hostAgreementId ? repo.findAgreement(tx, row.hostAgreementId) : Promise.resolve(null),
@@ -457,6 +460,8 @@ export async function getSettlement(db: Database, ctx: Ctx, id: string): Promise
       snapshot: (row.snapshot as SettlementSnapshot | null) ?? null,
       agreement: agreement ? toAgreementDto(agreement) : null,
       payout: payout ? toPayoutDto(payout) : null,
+      previouslyPaidPesewas: paidBefore.toString(),
+      netRemainingPesewas: (BigInt(row.amountDuePesewas) - paidBefore).toString(),
       live,
       revisions: revisions.map((r) => ({ id: r.id, revision: r.revision, status: r.status, amountDuePesewas: String(r.amountDuePesewas) })),
       timeline: timeline.map((t) => ({ id: t.id, action: t.action, actorId: t.actorId, metadata: t.metadata, occurredAt: t.occurredAt.toISOString() })),

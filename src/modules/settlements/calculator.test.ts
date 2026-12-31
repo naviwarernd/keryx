@@ -156,6 +156,17 @@ describe("calculateStatement arithmetic (integer pesewas)", () => {
     expect(r.blockers.map((b) => b.code)).toEqual(["NEGATIVE_NET_NEEDS_MANUAL_REVIEW"]);
   });
 
+  it("rounds deductions up so a refund is never understated, while receipts still floor", () => {
+    // 3 lines of 1 pesewa each, one screen line on this site: line share of a 1 pesewa refund over a 3 pesewa invoice is ceil(1/3) = 1, not 0
+    const other = (id: string) => line(id, { siteId: OTHER_SITE, mediaPesewas: 1n });
+    const p = pay("p1", 3n, { adjustments: [{ id: "a1", kind: "REFUND", amountPesewas: 1n, recordedAt: IN }] });
+    const r = run([booking([line("l1", { mediaPesewas: 1n }), other("l2"), other("l3")], [p])]);
+    expect(r.grossAttributablePesewas).toBe("1");
+    expect(r.deductionsPesewas).toBe("1");
+    expect(r.shareBasePesewas).toBe("0");
+    expect(r.sharePesewas).toBe("0");
+  });
+
   it("is safe above Number.MAX_SAFE_INTEGER", () => {
     const big = 9_007_199_254_740_993n * 1000n;
     const r = run([booking([line("l1", { mediaPesewas: big })], [pay("p1", big)])], { agreement: agreement({ shareBps: 3333 }) });

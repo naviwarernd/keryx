@@ -41,6 +41,7 @@ export function renderStatementCsv(d: SettlementDetail): string {
     ["Totals", "Deductions (refunds and credits)", "", calc?.deductionsPesewas ?? ""],
     ["Totals", "Share base", "", s.attributableReceiptsPesewas],
     ["Totals", "Host share", calc?.roundingRule ?? "", s.amountDuePesewas],
+    ...(BigInt(d.previouslyPaidPesewas) > 0n ? [["Totals", "Already paid on earlier revisions", "", d.previouslyPaidPesewas], ["Totals", "Net remaining to pay", "", d.netRemainingPesewas]] as Array<Array<string | number | null>> : []),
   ];
   for (const r of calc?.breakdown ?? []) {
     rows.push([r.kind === "RECEIPT" ? "Receipt" : "Deduction", `${r.bookingReference} ${r.paymentReference}`, `${r.attributedOn} line ${r.lineId}${r.adjustmentKind ? ` ${r.adjustmentKind}` : ""}`, r.attributablePesewas]);
@@ -83,7 +84,9 @@ export function renderStatementHtml(d: SettlementDetail): string {
 <tr><th scope="row">Deductions (refunds and credits)</th><td class="n">${calc ? money(calc.deductionsPesewas) : ""}</td></tr>
 <tr><th scope="row">Share base</th><td class="n">${money(s.attributableReceiptsPesewas)}</td></tr>
 <tr><th scope="row">Host share</th><td class="n">${money(s.amountDuePesewas)}</td></tr>
-</tbody></table>
+${BigInt(d.previouslyPaidPesewas) > 0n ? `<tr><th scope="row">Already paid on earlier revisions</th><td class="n">${money(d.previouslyPaidPesewas)}</td></tr>
+<tr><th scope="row">Net remaining to pay</th><td class="n">${money(d.netRemainingPesewas)}</td></tr>
+` : ""}</tbody></table>
 <p class="p">${e(calc?.roundingRule ?? "")} Tax and production are excluded using the amounts entered on the quote.</p>
 <h2>Included receipts and deductions</h2>
 <table><thead><tr><th>Type</th><th>Booking</th><th>Payment reference (last 4)</th><th>Attributed on</th><th>Attributable media</th></tr></thead><tbody>${rows || '<tr><td colspan="5">None</td></tr>'}</tbody></table>

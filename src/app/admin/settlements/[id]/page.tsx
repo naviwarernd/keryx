@@ -72,6 +72,12 @@ export default async function SettlementDetailPage({ params, searchParams }: { p
           <div><dt className="text-sm font-semibold">Attributable media receipts (share base)</dt><dd data-testid="share-base">{formatGhs(s.attributableReceiptsPesewas)}</dd></div>
           <div><dt className="text-sm font-semibold">Host share</dt><dd data-testid="share-bps">{s.shareBps} basis points ({(s.shareBps / 100).toFixed(2)}%)</dd></div>
           <div><dt className="text-sm font-semibold">Amount due to host</dt><dd data-testid="amount-due">{formatGhs(s.amountDuePesewas)}</dd></div>
+          {BigInt(detail.previouslyPaidPesewas) > 0n ? (
+            <>
+              <div><dt className="text-sm font-semibold">Already paid on earlier revisions</dt><dd data-testid="previously-paid">{formatGhs(detail.previouslyPaidPesewas)}</dd></div>
+              <div><dt className="text-sm font-semibold">Net remaining to pay</dt><dd data-testid="net-remaining">{formatGhs(detail.netRemainingPesewas)}</dd></div>
+            </>
+          ) : null}
           <div><dt className="text-sm font-semibold">Allocation method</dt><dd className="break-words">{s.allocationMethod}</dd></div>
           {calc ? (
             <>
@@ -189,8 +195,8 @@ export default async function SettlementDetailPage({ params, searchParams }: { p
       {approved ? (
         <section aria-labelledby="payout-heading" className={panelClass}>
           <h2 id="payout-heading" className="mb-3 text-xl font-bold">Record a manual payout</h2>
-          <p className="mb-3 max-w-2xl">Record a transfer you made yourself, outside this system. Nothing is sent from here. Amount due: {formatGhs(s.amountDuePesewas)}.</p>
-          {BigInt(s.amountDuePesewas) === 0n ? <p data-testid="nothing-due">Nothing is due on this statement, so there is no payout to record.</p> : (
+          <p className="mb-3 max-w-2xl">Record a transfer you made yourself, outside this system. Nothing is sent from here. Amount due: {formatGhs(s.amountDuePesewas)}.{BigInt(detail.previouslyPaidPesewas) > 0n ? ` Already paid on earlier revisions: ${formatGhs(detail.previouslyPaidPesewas)}. Net remaining: ${formatGhs(detail.netRemainingPesewas)}.` : ""}</p>
+          {BigInt(detail.netRemainingPesewas) <= 0n ? <p data-testid="nothing-due">Nothing remains to pay on this statement{BigInt(detail.netRemainingPesewas) < 0n ? `; earlier revisions overpaid by ${formatGhs(String(-BigInt(detail.netRemainingPesewas)))}, which you settle with the host by hand` : ""}. Approved is the final state, and no payout is recorded.</p> : (
             <form action={recordPayoutAction} className="grid max-w-3xl gap-4 sm:grid-cols-2" aria-label="Record manual payout">
               <input type="hidden" name="settlementId" value={s.id} />
               <input type="hidden" name="expectedVersion" value={s.version} />
@@ -212,10 +218,10 @@ export default async function SettlementDetailPage({ params, searchParams }: { p
               </div>
               <div className="min-w-0">
                 <label htmlFor="p-amount" className={labelClass}>Amount in pesewas</label>
-                <input id="p-amount" name="amountPesewas" inputMode="numeric" defaultValue={s.amountDuePesewas} className={inputClass} />
+                <input id="p-amount" name="amountPesewas" inputMode="numeric" defaultValue={detail.netRemainingPesewas} className={inputClass} />
               </div>
               <div className="min-w-0 sm:col-span-2">
-                <label htmlFor="p-partial" className={labelClass}>Reason, only if the amount is less than the approved amount</label>
+                <label htmlFor="p-partial" className={labelClass}>Reason, only if the amount is less than the amount still due</label>
                 <input id="p-partial" name="partialReason" maxLength={500} className={inputClass} />
               </div>
               <div className="sm:col-span-2"><button type="submit" className={primaryButtonClass}>Record manual payout</button></div>

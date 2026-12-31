@@ -23,11 +23,12 @@ import type {
  *    amounts (the quote allocation): line share = floor(X * line.amount / invoice total). Only SCREEN lines on this site are attributable.
  *  - Within a line only media after discount is attributable: floor(X * (media - discount) / invoice total). Tax and production come from the
  *    founder-entered snapshot and are never recomputed.
- *  - share = floor(share base * share_bps / 10000). Every division floors, so rounding never pays a host more than the arithmetic.
+ *  - share = floor(share base * share_bps / 10000). Receipt divisions and the share floor, deduction divisions (refunds and credits) ceil, so
+ *    rounding never pays a host more than the arithmetic: receipts are never overstated and deductions are never understated.
  *  - A negative share base (deductions above receipts) is BLOCKED for manual review. It is never carried over or silently floored to zero.
  */
-export const CALCULATOR_VERSION = "b10-1";
-export const ROUNDING_RULE = "Each division floors to whole pesewas. Share = floor(share base x share_bps / 10000).";
+export const CALCULATOR_VERSION = "b10-2";
+export const ROUNDING_RULE = "Receipt divisions floor and refund or credit divisions ceil to whole pesewas, so rounding never favours the host. Share = floor(share base x share_bps / 10000).";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -61,6 +62,7 @@ export function shareOf(base: bigint, shareBps: number): bigint {
 }
 
 const floorShare = (amount: bigint, part: bigint, total: bigint): bigint => (amount * part) / total;
+const ceilShare = (amount: bigint, part: bigint, total: bigint): bigint => (amount * part + total - 1n) / total;
 const sum = (values: bigint[]): bigint => values.reduce((a, b) => a + b, 0n);
 const mediaNet = (l: LineInput): bigint => (l.mediaPesewas > l.discountPesewas ? l.mediaPesewas - l.discountPesewas : 0n);
 
@@ -156,8 +158,9 @@ export function calculateStatement(input: CalculatorInput): CalculatorResult {
         return;
       }
       for (const line of screenLines) {
-        const lineShare = floorShare(cash, line.amountPesewas, total);
-        const attributable = floorShare(cash, mediaNet(line), total);
+        const divide = kind === "DEDUCTION" ? ceilShare : floorShare;
+        const lineShare = divide(cash, line.amountPesewas, total);
+        const attributable = divide(cash, mediaNet(line), total);
         breakdown.push({
           kind,
           bookingId: booking.id,

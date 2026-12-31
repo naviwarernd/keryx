@@ -228,6 +228,16 @@ export async function payoutOf(executor: DbExecutor, settlementId: string): Prom
   return row ?? null;
 }
 
+/** Total of payouts recorded against earlier revisions of the same site and month. Payouts are append-only, so this only grows. */
+export async function previouslyPaid(executor: DbExecutor, row: SettlementRow): Promise<bigint> {
+  const [r] = await executor
+    .select({ total: sql<string>`coalesce(sum(${settlementPayout.amountPesewas}), 0)::text` })
+    .from(settlementPayout)
+    .innerJoin(settlement, eq(settlement.id, settlementPayout.settlementId))
+    .where(and(eq(settlement.siteId, row.siteId), eq(settlement.periodStart, row.periodStart), eq(settlement.periodEnd, row.periodEnd), sql`${settlement.revision} < ${row.revision}`));
+  return BigInt(r?.total ?? "0");
+}
+
 export async function insertPayout(tx: DbExecutor, values: typeof settlementPayout.$inferInsert): Promise<PayoutRow> {
   const [row] = await tx.insert(settlementPayout).values(values).returning();
   if (!row) throw new Error("payout insert returned no row");

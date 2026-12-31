@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- B10 review follow-up: a correction revision of a paid statement now shows the amount previously paid and the net remaining, and the manual payout is capped at the net remaining so it cannot double-pay.
+- B10 deductions (refunds and credits) now round up, so rounding never favours the host. Calculator version is `b10-2`.
+- B10 a statement with nothing left to pay stays APPROVED as its final state, with a clear message instead of a dead end.
+
 ## [0.20.0] - 2026-12-31
 
 Release B, task B10 (host statements and renewal quotes). Behind `ENABLE_PILOT_PORTAL`. Synthetic fixtures only. The software approves no host share: the founder must enter the share from a signed agreement. Tax and production exclusion relies on founder-entered quote snapshots. Statements are prepared manually and nothing is transferred.
