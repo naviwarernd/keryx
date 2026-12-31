@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { CATALOG_DB_FILE, createConfirmedBooking, createDraftQuote, createOrganization, createSellableWall, expectNoOverflow, inDays, recordPayment, sendQuote, signInStaff, SYNTHETIC_LINE, verifyFirstPayment } from "./helpers";
+import { approveCreativeForBooking, CATALOG_DB_FILE, createConfirmedBooking, createDraftQuote, createOrganization, createSellableWall, expectNoOverflow, inDays, recordPayment, sendQuote, signInStaff, SYNTHETIC_LINE, verifyFirstPayment } from "./helpers";
 
 // Release B5 bookings, invoices, payments, scheduling gates, activation, incidents and cancellation against the catalog app
 // (portal flag on, APP_ENV=test). Synthetic data only. Each test makes its own wall so parallel tests never compete.
@@ -38,14 +38,13 @@ test("staff confirms a quote, records and verifies payments, passes the gates, s
   await expect(page.getByTestId("payment-status")).toContainText("Paid");
   await expect(page.getByTestId("payment-status")).toContainText("outstanding GHS 0.00");
 
-  // Full payment alone is not enough: the creative gate blocks by default, then the audited manual record clears it.
+  // Full payment alone is not enough: the creative gate blocks by default. The e2e app runs with creative storage on (test adapter), so the
+  // deprecated manual record is gone and the gate clears only when an advertiser uploads and staff approve a verified creative (B6).
   await expect(page.getByTestId("blockers-SCHEDULED")).not.toContainText("payment not paid");
-  await expect(page.getByTestId("gate-creative")).toContainText("Creative module not yet available");
-  await page.getByRole("button", { name: "Record creative approved (manual)" }).click();
-  await expect(page.getByTestId("booking-error")).toContainText("Review the details");
-  await page.locator("#g-creative").fill("Synthetic test: creative reviewed by the founder");
-  await page.getByRole("button", { name: "Record creative approved (manual)" }).click();
-  await expect(page.getByTestId("gate-creative")).toContainText("manual record");
+  await expect(page.getByTestId("gate-creative")).toContainText("0 of 1 booking lines have an approved, verified creative");
+  await expect(page.getByRole("button", { name: "Record creative approved (manual)" })).toHaveCount(0);
+  await approveCreativeForBooking(page);
+  await expect(page.getByTestId("gate-creative")).toContainText("approved, verified creative");
 
   await page.locator("#s-window").fill("06:00 to 22:00 daily");
   await page.locator("#s-device").fill("SYN-PLAYLIST-1");

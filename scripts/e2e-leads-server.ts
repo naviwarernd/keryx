@@ -111,6 +111,8 @@ async function main(): Promise<void> {
     ENABLE_PUBLIC_INVENTORY: INVENTORY,
     // Allowed because APP_ENV=test. Exercises the Release B2 portal (organizations, invitations, /portal).
     ENABLE_PILOT_PORTAL: "true",
+    // Release B6: in-memory private store and test scanner, allowed only because APP_ENV=test. No network, no Vercel Blob.
+    CREATIVE_STORAGE_MODE: "test",
     EMAIL_MODE: "log",
     // Cloudflare documented dummy keys: always-pass secret, test site key. Offline adapter only.
     TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",

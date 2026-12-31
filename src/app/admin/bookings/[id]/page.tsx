@@ -5,14 +5,17 @@ import { notFound } from "next/navigation";
 import { requirePortalFlag } from "@/app/admin/organizations/guard";
 import { requirePageStaff } from "@/app/admin/staff";
 import { BOOKING_ERRORS, BOOKING_NOTICES, BOOKING_STATUS_WORDS, FINANCIAL_WORDS, PAYMENT_STATE_WORDS, PAYMENT_STATUS_WORDS, TARGET_WORDS } from "@/components/admin/booking-text";
+import { CREATIVE_STATUS_WORDS, SCAN_WORDS } from "@/components/admin/creative-text";
 import { formatDateTime } from "@/components/admin/format";
 import { fieldList, formatGhs } from "@/components/admin/quote-text";
 import { inputClass, labelClass, linkClass, panelClass, primaryButtonClass, secondaryButtonClass } from "@/components/admin/styles";
 import { getDb } from "@/db/client";
+import { getCreativeStorageMode } from "@/lib/env";
 import { DRAFT_ROBOTS } from "@/lib/seo";
 import { AdminError } from "@/modules/admin/errors";
 import { getBookingOperations } from "@/modules/bookings/operations";
 import { getBookingDetail, getBookingTimeline } from "@/modules/bookings/service";
+import { listCreatives } from "@/modules/creatives/service";
 import {
   activateBookingAction,
   cancelBookingAction,
@@ -47,10 +50,12 @@ export default async function BookingDetailPage({ params, searchParams }: { para
   let detail: Awaited<ReturnType<typeof getBookingDetail>>;
   let ops: Awaited<ReturnType<typeof getBookingOperations>>;
   let timeline: Awaited<ReturnType<typeof getBookingTimeline>>;
+  let creatives: Awaited<ReturnType<typeof listCreatives>>;
   try {
     detail = await getBookingDetail(db, staff, id);
     ops = await getBookingOperations(db, staff, id);
     timeline = await getBookingTimeline(db, staff, id);
+    creatives = await listCreatives(db, staff, { bookingId: id });
   } catch (error) {
     if (error instanceof AdminError && error.code === "NOT_FOUND") notFound();
     throw error;
@@ -61,6 +66,7 @@ export default async function BookingDetailPage({ params, searchParams }: { para
   const code = first(query.error);
   const fields = fieldList(query.fields);
   const status = booking.status;
+  const storageOn = getCreativeStorageMode() !== "off";
   const open = status === "CONFIRMED" || status === "SCHEDULED" || status === "LIVE";
   const keys = { schedule: randomUUID(), creative: randomUUID(), report: randomUUID(), step: randomUUID(), cancel: randomUUID() };
   const target = (t: string) => ops.transitions.find((x) => x.target === t);
@@ -166,11 +172,26 @@ export default async function BookingDetailPage({ params, searchParams }: { para
           <li data-testid="gate-report"><strong>Report and evidence:</strong> {ops.reportEvidence.message}</li>
           {ops.activation ? <li data-testid="activation-record"><strong>Activation:</strong> confirmed {formatDateTime(ops.activation.activatedAt)}. Evidence note: {ops.activation.evidenceNote}</li> : null}
         </ul>
-        {open && !ops.creative.approved ? (
+        {storageOn ? (
+          <div className="mt-4" data-testid="creative-status-panel">
+            <h3 className="font-bold">Creative versions</h3>
+            {creatives.length === 0 ? (
+              <p className="text-sm" data-testid="creative-none">No creative has been uploaded for this booking yet.</p>
+            ) : (
+              <ul className="list-disc space-y-1 pl-5 text-sm" data-testid="creative-versions">
+                {creatives.map((c) => (
+                  <li key={c.id}>Version {c.versionNo}: {CREATIVE_STATUS_WORDS[c.status] ?? c.status} · {SCAN_WORDS[c.scanStatus] ?? c.scanStatus}</li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-2 text-sm"><Link href="/admin/creatives" className={linkClass}>Open the creative review queue</Link></p>
+          </div>
+        ) : null}
+        {open && !ops.creative.approved && !storageOn ? (
           <form action={creativeRecordAction} className="mt-4 max-w-xl space-y-3" aria-label="Record creative approval manually">
             {hidden}
             <input type="hidden" name="idempotencyKey" value={keys.creative} />
-            <p className="text-sm">The creative module does not exist yet. Record that you reviewed and approved the creative yourself. The record is permanent and audited.</p>
+            <p className="text-sm">Creative storage is switched off, so the creative review queue is unavailable. This manual record is deprecated and stops working once storage is enabled. Record that you reviewed and approved the creative yourself. The record is permanent and audited.</p>
             <div>
               <label htmlFor="g-creative" className={labelClass}>Reason (required)</label>
               <input id="g-creative" name="reason" maxLength={500} className={inputClass} />

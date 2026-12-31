@@ -14,16 +14,19 @@ import type { MalwareScanner, PrivateMediaStore } from "./types";
 export type CreativeRuntime = { store: PrivateMediaStore; scanner: MalwareScanner };
 export type CreativeConfig = { retentionDays: number; uploadTokenTtlSeconds: number };
 
-let memory: MemoryMediaStore | null = null;
+// One store per Node process even when Route Handlers and Server Actions are bundled separately (each bundle has its own module instance).
+const globalStore = globalThis as typeof globalThis & { __keryxCreativeMemoryStore?: MemoryMediaStore | null };
 
 export function getCreativeRuntime(): CreativeRuntime | null {
   const mode = getCreativeStorageMode();
   const env = getEnv();
   const adapter = selectCreativeStorageAdapter({ APP_ENV: env.APP_ENV, CREATIVE_STORAGE_MODE: mode });
   if (adapter !== "test") return null;
+  let memory = globalStore.__keryxCreativeMemoryStore ?? null;
   if (!memory) {
     const base = env.RATE_LIMIT_HMAC_SECRET ?? randomBytes(32).toString("hex");
     memory = new MemoryMediaStore(createHash("sha256").update(`creative-upload-token:${base}`).digest("hex"));
+    globalStore.__keryxCreativeMemoryStore = memory;
   }
   return { store: memory, scanner: selectMalwareScanner({ APP_ENV: env.APP_ENV, CREATIVE_STORAGE_MODE: mode }) === "test" ? testScanner : notConfiguredScanner };
 }
@@ -35,5 +38,5 @@ export function getCreativeConfig(): CreativeConfig {
 
 /** Test helper: forget the in-memory store (and its objects). */
 export function resetCreativeRuntimeForTests(): void {
-  memory = null;
+  globalStore.__keryxCreativeMemoryStore = null;
 }
