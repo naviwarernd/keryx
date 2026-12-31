@@ -13,6 +13,9 @@ import { getDb } from "@/db/client";
 import { getCreativeStorageMode } from "@/lib/env";
 import { DRAFT_ROBOTS } from "@/lib/seo";
 import { AdminError } from "@/modules/admin/errors";
+import { renewalRequestsOfBooking } from "@/modules/renewals/service";
+import { startRenewalQuoteAction } from "@/app/admin/settlements/actions";
+import { SETTLEMENT_ERRORS } from "@/components/admin/settlement-text";
 import { getBookingOperations } from "@/modules/bookings/operations";
 import { getBookingDetail, getBookingTimeline } from "@/modules/bookings/service";
 import { listCreatives } from "@/modules/creatives/service";
@@ -57,12 +60,14 @@ export default async function BookingDetailPage({ params, searchParams }: { para
   let timeline: Awaited<ReturnType<typeof getBookingTimeline>>;
   let creatives: Awaited<ReturnType<typeof listCreatives>>;
   let delivery: Awaited<ReturnType<typeof getBookingDelivery>>;
+  let renewals: Awaited<ReturnType<typeof renewalRequestsOfBooking>>;
   try {
     detail = await getBookingDetail(db, staff, id);
     ops = await getBookingOperations(db, staff, id);
     timeline = await getBookingTimeline(db, staff, id);
     creatives = await listCreatives(db, staff, { bookingId: id });
     delivery = await getBookingDelivery(db, staff, id);
+    renewals = await renewalRequestsOfBooking(db, staff, id);
   } catch (error) {
     if (error instanceof AdminError && error.code === "NOT_FOUND") notFound();
     throw error;
@@ -707,6 +712,31 @@ export default async function BookingDetailPage({ params, searchParams }: { para
             </form>
           ) : <p className="mt-3">Reports can be drafted once the booking is live or completed.</p>}
         </div>
+      </section>
+
+      <section aria-labelledby="renewals-heading" className={panelClass} data-testid="renewal-requests">
+        <h2 id="renewals-heading" className="mb-2 text-xl font-bold">Renewal requests</h2>
+        <p className="mb-3 max-w-2xl text-sm">A customer asks to renew from the portal. It is a request only. Starting a renewal quote creates a new empty draft: no price, date or capacity is copied from this booking.</p>
+        {query.serror ? <p role="alert" className="mb-3 rounded-lg border-2 border-midnight bg-white p-3 font-semibold">{SETTLEMENT_ERRORS[first(query.serror) ?? ""] ?? "Something went wrong. Try again."}</p> : null}
+        {renewals.length === 0 ? <p data-testid="renewals-none">No renewal requests for this booking.</p> : (
+          <ul className="divide-y divide-midnight/15">
+            {renewals.map((r) => (
+              <li key={r.leadId} className="space-y-2 py-3" data-testid="renewal-row">
+                <p className="break-words">
+                  <Link href={`/admin/leads/${r.leadId}`} className={`${linkClass} break-all`}>{r.leadReference}</Link> · {r.leadState.toLowerCase()} · requested {formatDateTime(new Date(r.createdAt))}
+                </p>
+                {r.quote ? (
+                  <p>Renewal quote: <Link href={`/admin/quotes/${r.quote.id}`} className={`${linkClass} break-all`}>{r.quote.reference}</Link> ({r.quote.status.toLowerCase()})</p>
+                ) : ["NEW", "CONTACTED", "QUALIFIED"].includes(r.leadState) ? (
+                  <form action={startRenewalQuoteAction} aria-label={`Start renewal quote for ${r.leadReference}`}>
+                    <input type="hidden" name="leadId" value={r.leadId} />
+                    <button type="submit" className={secondaryButtonClass}>Start renewal quote</button>
+                  </form>
+                ) : <p>This request is closed.</p>}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section aria-labelledby="timeline-heading" className={panelClass}>

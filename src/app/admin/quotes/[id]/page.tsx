@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { requirePortalFlag } from "@/app/admin/organizations/guard";
 import { requirePageStaff } from "@/app/admin/staff";
 import { formatDateTime } from "@/components/admin/format";
+import { SETTLEMENT_NOTICES } from "@/components/admin/settlement-text";
 import { fieldList, formatGhs, QUOTE_ERRORS, QUOTE_NOTICES, STATUS_WORDS } from "@/components/admin/quote-text";
 import { QuoteLinesFields } from "@/components/admin/QuoteLinesFields";
 import { inputClass, labelClass, linkClass, panelClass, primaryButtonClass, secondaryButtonClass } from "@/components/admin/styles";
@@ -54,7 +55,7 @@ export default async function QuoteDetailPage({ params, searchParams }: { params
   const releaseKey = randomUUID();
   const confirmKey = randomUUID();
 
-  const notice = QUOTE_NOTICES[first(query.notice) ?? ""];
+  const notice = QUOTE_NOTICES[first(query.notice) ?? ""] ?? SETTLEMENT_NOTICES[first(query.snotice) ?? ""];
   const code = first(query.error);
   const fields = fieldList(query.fields);
   const hasHold = holds.length > 0;
