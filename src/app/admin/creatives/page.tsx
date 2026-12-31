@@ -119,7 +119,7 @@ export default async function CreativesPage({ searchParams }: { searchParams: Pr
                     <form action={rejectCreativeAction} className="space-y-2" aria-label={`Reject ${c.bookingReference} version ${c.versionNo}`}>
                       <input type="hidden" name="versionId" value={c.id} />
                       <input type="hidden" name="expectedVersion" value={c.version} />
-                      <label htmlFor={`r-${c.id}`} className={labelClass}>Reason for rejecting (required)</label>
+                      <label htmlFor={`r-${c.id}`} className={labelClass}>Reason for rejecting (required; the advertiser sees this text, so keep it factual and free of internal remarks)</label>
                       <input id={`r-${c.id}`} name="reason" maxLength={500} className={inputClass} />
                       <button type="submit" className={secondaryButtonClass}>Reject</button>
                     </form>

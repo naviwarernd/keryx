@@ -71,6 +71,13 @@
       "when": 1798747200324,
       "tag": "0009_release_b_creative_binding",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798748756270,
+      "tag": "0010_release_b_portal_renewal",
+      "breakpoints": true
     }
   ]
 }
