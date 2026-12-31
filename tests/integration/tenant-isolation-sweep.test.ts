@@ -121,7 +121,12 @@ async function notFoundOf(promise: Promise<unknown>): Promise<string> {
 }
 const everyKey = (value: unknown, found = new Set<string>()): Set<string> => {
   if (Array.isArray(value)) value.forEach((v) => everyKey(v, found));
-  else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) (found.add(k), everyKey(v, found));
+  else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      found.add(k);
+      everyKey(v, found);
+    }
+  }
   return found;
 };
 

@@ -56,3 +56,10 @@ export async function snapshotAll(pool: Pool): Promise<Record<string, number>> {
   const rows = (await pool.query<{ t: string; n: number }>(tables.map((t) => `SELECT '${t}' AS t, count(*)::int AS n FROM "${t}"`).join(" UNION ALL "))).rows;
   return Object.fromEntries(rows.map((r) => [r.t, r.n]));
 }
+
+/** Snapshot without the rate limit counters, which every authorised request legitimately moves. */
+export function withoutRateLimit(snapshot: Record<string, number>): Record<string, number> {
+  const copy = { ...snapshot };
+  delete copy.rate_limit_window;
+  return copy;
+}

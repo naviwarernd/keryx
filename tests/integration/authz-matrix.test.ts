@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
 import { closeAppDb, configureAppEnv, ORIGIN } from "./helpers/admin";
 import { requestHeaders } from "./helpers/request-context";
-import { buildWorld, PRINCIPALS, SENTINEL_A, snapshotAll, type PrincipalName, type World } from "./helpers/world";
+import { buildWorld, PRINCIPALS, SENTINEL_A, snapshotAll, withoutRateLimit, type PrincipalName, type World } from "./helpers/world";
 import { RELEASE_B_REGISTRY } from "../helpers/release-b-registry";
 import { fillParams } from "../helpers/route-enumerator";
 
@@ -189,8 +189,7 @@ describe("authorization matrix: portal API (organization scoped)", () => {
     }
     const read = await summarize(await invoke(entries.find((e) => e.key === "GET api/v1/portal/bookings/[id]")!, world.cookies.viewerA, { own: true }));
     expect(read.status).toBe(200);
-    const stripRate = ({ rate_limit_window: _r, ...rest }: Record<string, number>) => rest;
-    expect(stripRate(await snapshotAll(database.pool))).toEqual(stripRate(before));
+    expect(withoutRateLimit(await snapshotAll(database.pool))).toEqual(withoutRateLimit(before));
   });
 });
 
@@ -219,8 +218,7 @@ describe("authorization matrix: CSRF and origin on every mutating route", () => 
         if (s.status !== 403 || s.code !== "ORIGIN_NOT_ALLOWED") failures.push(`${entry.key}: ${s.status} ${s.code}`);
       }
       expect(failures).toEqual([]);
-      const strip = ({ rate_limit_window: _r, ...rest }: Record<string, number>) => rest;
-      expect(strip(await snapshotAll(database.pool))).toEqual(strip(before));
+      expect(withoutRateLimit(await snapshotAll(database.pool))).toEqual(withoutRateLimit(before));
     });
   }
 });

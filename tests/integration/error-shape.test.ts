@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createMigratedDatabase, type TestDatabase } from "./helpers/database";
 import { closeAppDb, configureAppEnv, ORIGIN } from "./helpers/admin";
 import { requestHeaders } from "./helpers/request-context";
-import { buildWorld, type World } from "./helpers/world";
+import { buildWorld, withoutRateLimit, type World } from "./helpers/world";
 import { RELEASE_B_REGISTRY } from "../helpers/release-b-registry";
 
 vi.mock("next/headers", async () => {
@@ -144,8 +144,7 @@ describe("hostile and malformed bodies", () => {
         if (response.status < 400 && !NO_INPUT.has(entry.key)) failures.push(`${entry.key}: hostile body accepted with ${response.status}`);
       }
       expect(failures).toEqual([]);
-      const strip = ({ rate_limit_window: _r, ...rest }: Record<string, number>) => rest;
-      expect(strip(await snapshotAll(database.pool))).toEqual(strip(before));
+      expect(withoutRateLimit(await snapshotAll(database.pool))).toEqual(withoutRateLimit(before));
     });
   }
 

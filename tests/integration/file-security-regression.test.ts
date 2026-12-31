@@ -112,7 +112,7 @@ describe("hostile and malformed content never becomes a downloadable creative", 
       }
       expect(r.putStatus).toBe(204);
       expect(r.doneStatus).toBe(422);
-      expect(r.asset.status).toBe("REJECTED");
+      expect(r.asset!.status).toBe("REJECTED");
       expect(r.versions).toBe(0);
       expect((await q(`SELECT count(*)::int n FROM creative_version`)).rows[0].n).toBe(before);
       expect((await callRoute(assetRoute.GET, "GET", "/x", { cookie: owner.cookie }, { id: r.tok.assetId })).status).toBe(404);
