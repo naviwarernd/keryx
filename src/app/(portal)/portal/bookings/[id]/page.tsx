@@ -5,6 +5,7 @@ import { SignOutButton } from "@/components/auth/SignOutButton";
 import { CreativeUpload } from "@/components/portal/CreativeUpload";
 import { RenewalForm } from "@/components/portal/RenewalForm";
 import { formatDay, formatMoment, ghs, PortalDenied, PortalSignIn, StatusChip } from "@/components/portal/text";
+import { reportRows } from "@/modules/delivery/render";
 import { getDb } from "@/db/client";
 import { isPilotPortalEnabled } from "@/lib/env";
 import { AdminError } from "@/modules/admin/errors";
@@ -102,16 +103,66 @@ export default async function PortalBookingPage({ params, searchParams }: { para
 
       {tab === "overview" ? <Overview detail={detail} /> : null}
       {tab === "creative" ? <Creative detail={detail} id={id} /> : null}
-      {tab === "delivery" ? (
-        <section aria-labelledby="delivery-heading" className={panelClass}>
-          <h2 id="delivery-heading" className="mb-2 text-xl font-bold">Delivery</h2>
-          <p data-testid="delivery-empty">{detail.delivery.message}</p>
-        </section>
-      ) : null}
+      {tab === "delivery" ? <Delivery detail={detail} id={id} /> : null}
       {tab === "invoice" ? <Invoice detail={detail} /> : null}
 
       <SignOutButton redirectTo="/portal" />
     </div>
+  );
+}
+
+function Delivery({ detail, id }: { detail: PortalBookingDetail; id: string }) {
+  const { reports } = detail.delivery;
+  return (
+    <section aria-labelledby="delivery-heading" className={panelClass}>
+      <h2 id="delivery-heading" className="mb-2 text-xl font-bold">Delivery</h2>
+      {reports.length === 0 ? (
+        <p data-testid="delivery-empty">{detail.delivery.message}</p>
+      ) : (
+        <div className="space-y-6">
+          <p className="max-w-2xl text-sm">Plays are completed events recorded by the screen player. These reports do not measure viewers, impressions, reach or sales. Figures marked unavailable are unknown, not zero.</p>
+          <ul className="space-y-6">
+            {reports.map((r) => (
+              <li key={r.id} data-testid="delivery-report" className="rounded-md border border-midnight/20 p-4">
+                <h3 className="text-lg font-bold">
+                  {formatDay(r.periodStart)} to {formatDay(r.periodEnd)} <span className="text-sm font-semibold">(end date not included)</span>
+                </h3>
+                <p className="mt-1 text-sm" data-testid="delivery-report-meta">
+                  Revision {r.revision}{r.current ? " (current)" : " (replaced by a newer revision)"} · published {formatMoment(r.publishedAt)}
+                </p>
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full min-w-[32rem] border-collapse text-left text-sm">
+                    <caption className="sr-only">Figures for revision {r.revision}</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col" className="border-b-2 border-midnight/30 py-2 pr-3">Figure</th>
+                        <th scope="col" className="border-b-2 border-midnight/30 py-2 pr-3">Value</th>
+                        <th scope="col" className="border-b-2 border-midnight/30 py-2 pr-3">Status</th>
+                        <th scope="col" className="border-b-2 border-midnight/30 py-2">Basis</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {reportRows(r).map((row) => (
+                        <tr key={`${row.section}-${row.label}`} data-testid="delivery-figure">
+                          <th scope="row" className="border-b border-midnight/15 py-2 pr-3 align-top font-semibold">{row.label}</th>
+                          <td className="border-b border-midnight/15 py-2 pr-3 align-top">{row.value}</td>
+                          <td className="border-b border-midnight/15 py-2 pr-3 align-top">{row.status}</td>
+                          <td className="border-b border-midnight/15 py-2 align-top break-words">{row.basis}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-3 flex flex-wrap gap-4">
+                  <a className={linkClass} href={`/api/v1/portal/bookings/${id}/reports/${r.id}/download?format=html`}>Download printable summary (HTML)</a>
+                  <a className={linkClass} href={`/api/v1/portal/bookings/${id}/reports/${r.id}/download?format=csv`}>Download CSV</a>
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   );
 }
 

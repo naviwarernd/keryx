@@ -6,6 +6,7 @@ import { AdminError } from "@/modules/admin/errors";
 import { recordAuditEvent } from "@/modules/audit/repo";
 import * as billingRepo from "@/modules/billing/repo";
 import { toSummary } from "@/modules/billing/pure";
+import { listPublishedReports } from "@/modules/delivery/report";
 import { creativeApprovedForBooking } from "@/modules/bookings/ports";
 import { blockersFor } from "@/modules/bookings/operations";
 import * as bookingsRepo from "@/modules/bookings/repo";
@@ -131,7 +132,7 @@ export async function getPortalBooking(db: Database, member: MemberClaim, bookin
   const found = await repo.findOwnBookingRow(db, member.organizationId, bookingId);
   if (!found) throw notFound();
   const b = found.b;
-  const [lines, creative, pay, blockers, versions, schedule, activatedAt, lifecycle] = await Promise.all([
+  const [lines, creative, pay, blockers, versions, schedule, activatedAt, lifecycle, delivery] = await Promise.all([
     repo.placementLines(db, member.organizationId, [b.id]),
     creativeApprovedForBooking(db, b.id),
     paymentFacts(db, b.id),
@@ -140,6 +141,7 @@ export async function getPortalBooking(db: Database, member: MemberClaim, bookin
     bookingsRepo.findSchedule(db, b.id),
     repo.activationTime(db, b.id),
     repo.lifecycleTimes(db, b.id),
+    listPublishedReports(db, member, b.id),
   ]);
   const paid = pay.summary?.status === "PAID";
   const invoice: InvoiceFacts | null =
@@ -182,6 +184,7 @@ export async function getPortalBooking(db: Database, member: MemberClaim, bookin
     versions,
     storageEnabled: deps.storageEnabled ?? getCreativeRuntime() !== null,
     role,
+    reports: delivery.reports,
   });
 }
 

@@ -177,6 +177,7 @@ describe("DTO allowlists (a forbidden field fails these tests)", () => {
         "delivery",
         "delivery.available",
         "delivery.message",
+        "delivery.reports",
         "endDate",
         "id",
         "invoice",
@@ -232,9 +233,14 @@ describe("DTO allowlists (a forbidden field fails these tests)", () => {
     expect(toCreativeVersionDto({ ...base, status: "REJECTED" })).toMatchObject({ rejectionReason: "stale text" });
   });
 
+  it("the delivery tab lists published reports when the delivery module supplies them", () => {
+    const report = { id: "r1", revision: 1, current: true, periodStart: "2031-01-01", periodEnd: "2031-01-08", generatedAt: "2031-01-08T00:00:00.000Z", publishedAt: "2031-01-08T01:00:00.000Z", sourceCoverage: {}, snapshot: { schemaVersion: 1 as const, kind: "SCREEN" as const, inputs: { loopSeconds: null, operatingWindows: [], vendorAggregate: null }, screen: null, wall: null, notes: [] } };
+    expect(toBookingDetailDto({ ...detail, reports: [report] }).delivery).toEqual({ available: true, message: "Published delivery reports.", reports: [report] });
+  });
+
   it("the delivery tab is an honest empty state and upload rights follow role and state", () => {
     const d = toBookingDetailDto(detail);
-    expect(d.delivery).toEqual({ available: false, message: "Delivery reports will appear here once available." });
+    expect(d.delivery).toEqual({ available: false, message: "Delivery reports will appear here once available.", reports: [] });
     expect(d.can).toEqual({ upload: true, renew: false });
     expect(toBookingDetailDto({ ...detail, role: "ADVERTISER_VIEWER" }).can).toEqual({ upload: false, renew: false });
     expect(toBookingDetailDto({ ...detail, status: "LIVE" }).can).toEqual({ upload: true, renew: true });

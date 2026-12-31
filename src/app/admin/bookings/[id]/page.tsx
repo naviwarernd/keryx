@@ -16,6 +16,11 @@ import { AdminError } from "@/modules/admin/errors";
 import { getBookingOperations } from "@/modules/bookings/operations";
 import { getBookingDetail, getBookingTimeline } from "@/modules/bookings/service";
 import { listCreatives } from "@/modules/creatives/service";
+import { getBookingDelivery } from "@/modules/delivery/report";
+import { reportRows } from "@/modules/delivery/render";
+import { DELIVERY_ERRORS, DELIVERY_NOTICES, EVIDENCE_KIND_WORDS } from "@/components/admin/delivery-text";
+import { EvidenceUpload } from "@/components/admin/EvidenceUpload";
+import { createReportDraftAction, publishReportAction, reviewEvidenceAction } from "@/app/admin/delivery/actions";
 import {
   activateBookingAction,
   cancelBookingAction,
@@ -51,16 +56,25 @@ export default async function BookingDetailPage({ params, searchParams }: { para
   let ops: Awaited<ReturnType<typeof getBookingOperations>>;
   let timeline: Awaited<ReturnType<typeof getBookingTimeline>>;
   let creatives: Awaited<ReturnType<typeof listCreatives>>;
+  let delivery: Awaited<ReturnType<typeof getBookingDelivery>>;
   try {
     detail = await getBookingDetail(db, staff, id);
     ops = await getBookingOperations(db, staff, id);
     timeline = await getBookingTimeline(db, staff, id);
     creatives = await listCreatives(db, staff, { bookingId: id });
+    delivery = await getBookingDelivery(db, staff, id);
   } catch (error) {
     if (error instanceof AdminError && error.code === "NOT_FOUND") notFound();
     throw error;
   }
   const { booking, invoices, payment } = detail;
+  const dNotice = DELIVERY_NOTICES[first(query.dnotice) ?? ""];
+  const dCode = first(query.derror);
+  const wallLines = delivery.lines.filter((l) => l.format === "WALL");
+  const screenLines = delivery.lines.filter((l) => l.format === "SCREEN");
+  const lineLabel = (l: (typeof delivery.lines)[number]) => `${l.format === "WALL" ? "Wall" : "Screen"} line, placement ${l.placementId.slice(0, 8)}, ${l.startDate} to ${l.endDate}`;
+  const evidenceOpen = ["SCHEDULED", "LIVE", "COMPLETED"].includes(booking.status);
+  const reportsOpen = booking.status === "LIVE" || booking.status === "COMPLETED";
   const issued = invoices.find((i) => i.invoice.state === "ISSUED") ?? null;
   const notice = BOOKING_NOTICES[first(query.notice) ?? ""];
   const code = first(query.error);
@@ -527,6 +541,173 @@ export default async function BookingDetailPage({ params, searchParams }: { para
           </p>
         </section>
       ) : null}
+
+      <section aria-labelledby="delivery-heading" className={panelClass} data-testid="delivery-section">
+        <h2 id="delivery-heading" className="mb-2 text-xl font-bold">Delivery</h2>
+        <p className="mb-3 max-w-2xl">Wall evidence is dated photos reviewed by staff. Screen delivery comes from imported device logs on <Link href="/admin/delivery" className={linkClass}>Delivery</Link>. Reports state plays and documented downtime only, never viewers, impressions or sales.</p>
+        {dNotice ? <p role="status" data-testid="delivery-notice" className="mb-3 rounded-lg border-2 border-teal bg-white p-3 font-semibold">{dNotice}</p> : null}
+        {dCode ? <p role="alert" data-testid="delivery-error" className="mb-3 rounded-lg border-2 border-midnight bg-white p-3 font-semibold">{DELIVERY_ERRORS[dCode] ?? "Something went wrong. Try again."}</p> : null}
+
+        {wallLines.length > 0 ? (
+          <div className="mb-6" data-testid="evidence-block">
+            <h3 className="mb-2 text-lg font-bold">Wall evidence</h3>
+            {delivery.evidence.length === 0 ? (
+              <p data-testid="evidence-empty">No evidence has been recorded yet.</p>
+            ) : (
+              <ul className="divide-y divide-midnight/15" data-testid="evidence-list">
+                {delivery.evidence.map((e) => (
+                  <li key={e.id} className="space-y-2 py-3" data-testid="evidence-item">
+                    <p className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-semibold">{EVIDENCE_KIND_WORDS[e.kind] ?? e.kind} · taken {formatDateTime(e.capturedAt)}</span>
+                      <span className="inline-block rounded border border-midnight/40 px-2 py-0.5 text-sm font-semibold" data-testid="evidence-status">{e.statusLabel}</span>
+                    </p>
+                    <p className="break-words text-sm">Location checked by: {e.locationVerificationMethod.toLowerCase().replaceAll("_", " ")} · rights acknowledged {e.rightsAckAt ? "yes" : "no"}</p>
+                    {e.rejectionReason ? <p className="break-words text-sm">Rejected: {e.rejectionReason}</p> : null}
+                    {/* Staff-only stream of the verified photo (nosniff, no-store). */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/api/v1/admin/evidence/${e.id}/download`} alt={`${EVIDENCE_KIND_WORDS[e.kind] ?? "Wall"} evidence photo`} className="max-h-48 max-w-full rounded border border-midnight/30 bg-white" />
+                    {e.status === "PENDING" ? (
+                      <div className="flex flex-wrap items-end gap-3">
+                        <form action={reviewEvidenceAction} aria-label={`Accept evidence ${e.id.slice(0, 8)}`}>
+                          {bookingOnly}
+                          <input type="hidden" name="evidenceId" value={e.id} />
+                          <input type="hidden" name="expectedVersion" value={e.version} />
+                          <input type="hidden" name="decision" value="ACCEPT" />
+                          <button type="submit" className={primaryButtonClass}>Accept evidence</button>
+                        </form>
+                        <form action={reviewEvidenceAction} aria-label={`Reject evidence ${e.id.slice(0, 8)}`} className="flex flex-wrap items-end gap-3">
+                          {bookingOnly}
+                          <input type="hidden" name="evidenceId" value={e.id} />
+                          <input type="hidden" name="expectedVersion" value={e.version} />
+                          <input type="hidden" name="decision" value="REJECT" />
+                          <div>
+                            <label htmlFor={`ev-${e.id}-reason`} className={labelClass}>Reason for rejecting</label>
+                            <input id={`ev-${e.id}-reason`} name="reason" maxLength={500} className={inputClass} />
+                          </div>
+                          <button type="submit" className={secondaryButtonClass}>Reject evidence</button>
+                        </form>
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {evidenceOpen ? (
+              <div className="mt-4">
+                <h4 className="mb-2 font-bold">Record new evidence</h4>
+                <EvidenceUpload bookingId={booking.id} lines={wallLines.map((l) => ({ id: l.id, label: lineLabel(l) }))} />
+              </div>
+            ) : <p className="mt-3">Evidence can be recorded once the booking is scheduled, live or completed.</p>}
+          </div>
+        ) : null}
+
+        {screenLines.length > 0 ? (
+          <p className="mb-6" data-testid="expected-devices">
+            {delivery.expectedDevices.length === 0 ? "No device is mapped to this booking's screen placements yet, so log coverage cannot be judged." : `Expected devices: ${delivery.expectedDevices.join(", ")}.`}
+          </p>
+        ) : null}
+
+        <div data-testid="reports-block">
+          <h3 className="mb-2 text-lg font-bold">Reports</h3>
+          {delivery.reports.length === 0 ? <p data-testid="reports-empty">No report drafts or revisions yet.</p> : (
+            <ul className="space-y-4" data-testid="report-list">
+              {delivery.reports.map((r) => (
+                <li key={r.id} className="rounded-md border border-midnight/20 p-3" data-testid="report-item">
+                  <p className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="font-semibold">Revision {r.revision} · {r.periodStart} to {r.periodEnd}</span>
+                    <span className="inline-block rounded border border-midnight/40 px-2 py-0.5 text-sm font-semibold" data-testid="report-status">{r.status === "PUBLISHED" ? "Published" : "Draft"}</span>
+                  </p>
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full min-w-[32rem] border-collapse text-left text-sm">
+                      <caption className="sr-only">Figures for revision {r.revision}</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col" className="border-b-2 border-midnight/30 py-1 pr-3">Figure</th>
+                          <th scope="col" className="border-b-2 border-midnight/30 py-1 pr-3">Value</th>
+                          <th scope="col" className="border-b-2 border-midnight/30 py-1 pr-3">Status</th>
+                          <th scope="col" className="border-b-2 border-midnight/30 py-1">Basis</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {reportRows(r).map((row) => (
+                          <tr key={`${row.section}-${row.label}`}>
+                            <th scope="row" className="border-b border-midnight/15 py-1 pr-3 align-top font-semibold">{row.label}</th>
+                            <td className="border-b border-midnight/15 py-1 pr-3 align-top">{row.value}</td>
+                            <td className="border-b border-midnight/15 py-1 pr-3 align-top">{row.status}</td>
+                            <td className="border-b border-midnight/15 py-1 align-top break-words">{row.basis}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {r.status === "DRAFT" ? (
+                    <form action={publishReportAction} aria-label={`Publish revision ${r.revision}`} className="mt-3">
+                      {bookingOnly}
+                      <input type="hidden" name="reportId" value={r.id} />
+                      <input type="hidden" name="expectedVersion" value={r.version} />
+                      <button type="submit" className={primaryButtonClass}>Publish revision {r.revision}</button>
+                      <span className="ml-3 text-sm">A published revision cannot change. Corrections are new revisions.</span>
+                    </form>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {reportsOpen ? (
+            <form action={createReportDraftAction} aria-label="Create report draft" className="mt-4 grid max-w-3xl gap-4 sm:grid-cols-2">
+              {bookingOnly}
+              <h4 className="font-bold sm:col-span-2">Create a report draft</h4>
+              <div className="min-w-0">
+                <label htmlFor="rp-start" className={labelClass}>Period starts (date)</label>
+                <input id="rp-start" name="periodStart" type="date" defaultValue={booking.startDate} className={inputClass} />
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="rp-end" className={labelClass}>Period ends (date, not included)</label>
+                <input id="rp-end" name="periodEnd" type="date" defaultValue={booking.endDate} className={inputClass} />
+              </div>
+              {screenLines.length > 0 ? (
+                <>
+                  <div className="min-w-0 sm:col-span-2"><p className="text-sm">Screen figures need the actual loop length and the operating hours. Leave them empty if unknown: the figures then show as unavailable.</p></div>
+                  <div className="min-w-0">
+                    <label htmlFor="rp-loop" className={labelClass}>Actual loop length in seconds (optional)</label>
+                    <input id="rp-loop" name="loopSeconds" inputMode="numeric" className={inputClass} />
+                  </div>
+                  <div className="min-w-0" />
+                  <div className="min-w-0">
+                    <label htmlFor="rp-ws" className={labelClass}>Operating window from (date, optional)</label>
+                    <input id="rp-ws" name="winStartDate" type="date" className={inputClass} />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="rp-we" className={labelClass}>Operating window to (date, not included)</label>
+                    <input id="rp-we" name="winEndDate" type="date" className={inputClass} />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="rp-wst" className={labelClass}>Daily start time (HH:MM)</label>
+                    <input id="rp-wst" name="winStartTime" className={inputClass} placeholder="06:00" />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="rp-wet" className={labelClass}>Daily end time (HH:MM)</label>
+                    <input id="rp-wet" name="winEndTime" className={inputClass} placeholder="22:00" />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="rp-ap" className={labelClass}>Vendor aggregate plays (optional)</label>
+                    <input id="rp-ap" name="aggPlays" inputMode="numeric" className={inputClass} />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="rp-am" className={labelClass}>How the vendor counted</label>
+                    <input id="rp-am" name="aggMethod" maxLength={300} className={inputClass} />
+                  </div>
+                  <div className="min-w-0 sm:col-span-2">
+                    <label htmlFor="rp-ac" className={labelClass}>What the aggregate covers</label>
+                    <input id="rp-ac" name="aggCoverage" maxLength={300} className={inputClass} />
+                  </div>
+                </>
+              ) : null}
+              <div className="sm:col-span-2"><button type="submit" className={primaryButtonClass}>Create report draft</button></div>
+            </form>
+          ) : <p className="mt-3">Reports can be drafted once the booking is live or completed.</p>}
+        </div>
+      </section>
 
       <section aria-labelledby="timeline-heading" className={panelClass}>
         <h2 id="timeline-heading" className="mb-3 text-xl font-bold">Audit timeline</h2>

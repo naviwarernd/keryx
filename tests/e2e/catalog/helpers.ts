@@ -192,6 +192,20 @@ export async function createSellableWall(page: Page, label?: string): Promise<{ 
   return { fixture, id };
 }
 
+/** A published, eligible SCREEN with its unit capacity set (open ended). Returns the fixture and the placement id. */
+export async function createSellableScreen(page: Page, label?: string): Promise<{ fixture: Fixture; id: string }> {
+  const fixture = await createPublished(page, { label, format: "SCREEN" });
+  const id = await placementId(CATALOG_DB_FILE, fixture.slug);
+  await page.goto(`/admin/inventory/${id}`);
+  await page.locator("#cap-paid").fill("2");
+  await page.locator("#cap-host").fill("0");
+  await page.getByLabel("Open ended (no first day)").check();
+  await page.getByLabel("Open ended (no last day)").check();
+  await page.getByRole("button", { name: "Save capacity" }).click();
+  await expect(page.getByTestId("inventory-notice")).toContainText("Capacity saved.");
+  return { fixture, id };
+}
+
 export type LineEntry = { placement?: string; format?: "WALL" | "SCREEN"; start: string; end: string; quantity?: string; rate: string; media: string; production: string; discount: string; tax: string; scope?: string };
 
 /** Fills line row `i` on a quote form. Every amount is typed: nothing is defaulted. Synthetic numbers only. */
@@ -241,8 +255,8 @@ export async function acceptanceNow(page: Page): Promise<string> {
  * Creates, sends, holds and confirms a quote for one synthetic wall and returns the booking page path.
  * Everything is typed by the test and synthetic. The quote total is 126500 pesewas (GHS 1,265.00) with SYNTHETIC_LINE.
  */
-export async function createConfirmedBooking(page: Page, org: string, placement: string, start: string, end: string): Promise<string> {
-  await createDraftQuote(page, org, { placement, start, end, ...SYNTHETIC_LINE });
+export async function createConfirmedBooking(page: Page, org: string, placement: string, start: string, end: string, format: "WALL" | "SCREEN" = "WALL"): Promise<string> {
+  await createDraftQuote(page, org, { placement, start, end, format, ...SYNTHETIC_LINE });
   await sendQuote(page);
   await page.getByRole("button", { name: "Place hold" }).click();
   await expect(page.getByTestId("hold-list")).toBeVisible();

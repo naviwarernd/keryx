@@ -1,4 +1,5 @@
 import type { PaymentStatus } from "@/modules/billing/types";
+import type { PortalReportDto } from "@/modules/delivery/types";
 
 /**
  * Advertiser portal read models (Release B7, ADR 0011). Every DTO is an explicit projection: fields are listed by name in
@@ -94,7 +95,7 @@ export type PortalBookingDetail = {
   blockers: PortalBlocker[];
   timeline: PortalTimelineEntry[];
   creative: { versions: PortalCreativeVersion[]; uploadsOpen: boolean };
-  delivery: { available: false; message: string };
+  delivery: { available: boolean; message: string; reports: PortalReportDto[] };
   can: { upload: boolean; renew: boolean };
 };
 

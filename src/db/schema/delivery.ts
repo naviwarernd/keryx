@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   check,
   date,
   foreignKey,
@@ -204,6 +205,9 @@ export const evidence = pgTable(
     status: text("status", { enum: EVIDENCE_STATUSES }).notNull().default("PENDING"),
     reviewedBy: text("reviewed_by").references(() => staff.userId, { onDelete: "restrict" }),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    // B9: reviewer reason for a rejection, and the recorder's rights and identifiable-bystanders acknowledgement.
+    rejectionReason: text("rejection_reason"),
+    rightsAckAt: timestamp("rights_ack_at", { withTimezone: true }),
     createdBy: text("created_by")
       .notNull()
       .references(() => user.id, { onDelete: "restrict" }),
@@ -213,12 +217,127 @@ export const evidence = pgTable(
   },
   (t) => [
     uniqueIndex("evidence_file_asset_key").on(t.fileAssetId),
+    check("evidence_rejection_check", sql`(${t.status} = 'REJECTED') = (${t.rejectionReason} is not null and char_length(btrim(${t.rejectionReason})) > 0)`),
     index("evidence_line_idx").on(t.bookingLineId, t.kind),
     check("evidence_kind_check", sql`${t.kind} in (${inList(EVIDENCE_KINDS)})`),
     check("evidence_status_check", sql`${t.status} in (${inList(EVIDENCE_STATUSES)})`),
     check("evidence_method_check", sql`char_length(btrim(${t.locationVerificationMethod})) > 0`),
     check("evidence_reviewed_check", sql`${t.status} = 'PENDING' or (${t.reviewedBy} is not null and ${t.reviewedAt} is not null)`),
     check("evidence_version_check", sql`${t.version} >= 1`),
+  ],
+);
+
+/**
+ * B9 screen log ingestion. One row per applied import: the CMS-agnostic mapping the admin chose, the file hash, row counts and the coverage the
+ * admin declared from the vendor export. `batch_key` is the preview token (sha256 of file, mapping and coverage), unique so a rerun or a concurrent
+ * apply of the same input is a no-op. delivery_event.ingestion_batch_id holds this id as text (kept as text: B1 shipped it so).
+ */
+export const ingestionBatch = pgTable(
+  "ingestion_batch",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    batchKey: text("batch_key").notNull(),
+    sourceSystem: text("source_system").notNull(),
+    fileSha256: text("file_sha256").notNull(),
+    format: text("format", { enum: ["CSV", "JSON"] }).notNull(),
+    mapping: jsonb("mapping").notNull(),
+    rowsParsed: integer("rows_parsed").notNull(),
+    rowsInserted: integer("rows_inserted").notNull(),
+    rowsDuplicate: integer("rows_duplicate").notNull(),
+    rowsRejected: integer("rows_rejected").notNull(),
+    rejectCounts: jsonb("reject_counts").notNull(),
+    coverageStart: timestamp("coverage_start", { withTimezone: true }).notNull(),
+    coverageEnd: timestamp("coverage_end", { withTimezone: true }).notNull(),
+    knownGaps: jsonb("known_gaps").notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => staff.userId, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("ingestion_batch_key_key").on(t.batchKey),
+    index("ingestion_batch_created_idx").on(t.createdAt),
+    check("ingestion_batch_format_check", sql`${t.format} in ('CSV', 'JSON')`),
+    check("ingestion_batch_sha256_check", sql`${t.fileSha256} ~ '${sql.raw(SHA256)}' and ${t.batchKey} ~ '${sql.raw(SHA256)}'`),
+    check("ingestion_batch_source_check", sql`char_length(btrim(${t.sourceSystem})) > 0`),
+    check("ingestion_batch_counts_check", sql`${t.rowsParsed} >= 0 and ${t.rowsInserted} >= 0 and ${t.rowsDuplicate} >= 0 and ${t.rowsRejected} >= 0 and ${t.rowsInserted} + ${t.rowsDuplicate} + ${t.rowsRejected} <= ${t.rowsParsed}`),
+    check("ingestion_batch_coverage_check", sql`${t.coverageEnd} > ${t.coverageStart}`),
+  ],
+);
+
+/** Admin-managed mapping of a vendor device id to a placement. Free text identifiers; no integration. At most one active mapping per device. */
+export const deliveryDeviceMap = pgTable(
+  "delivery_device_map",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sourceSystem: text("source_system").notNull(),
+    deviceRef: text("device_ref").notNull(),
+    placementId: uuid("placement_id")
+      .notNull()
+      .references(() => placement.id, { onDelete: "restrict" }),
+    active: boolean("active").notNull().default(true),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => staff.userId, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("delivery_device_map_active_key").on(t.sourceSystem, t.deviceRef).where(sql`${t.active}`),
+    index("delivery_device_map_placement_idx").on(t.placementId),
+    check("delivery_device_map_ids_check", sql`char_length(btrim(${t.sourceSystem})) > 0 and char_length(btrim(${t.deviceRef})) > 0`),
+    check("delivery_device_map_active_check", sql`${t.active} = (${t.deactivatedAt} is null)`),
+  ],
+);
+
+/** Admin-managed mapping of a vendor creative or playlist id to the approved creative_version it shows. At most one active mapping per vendor id. */
+export const deliveryCreativeMap = pgTable(
+  "delivery_creative_map",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sourceSystem: text("source_system").notNull(),
+    vendorCreativeId: text("vendor_creative_id").notNull(),
+    creativeVersionId: uuid("creative_version_id")
+      .notNull()
+      .references(() => creativeVersion.id, { onDelete: "restrict" }),
+    active: boolean("active").notNull().default(true),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => staff.userId, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("delivery_creative_map_active_key").on(t.sourceSystem, t.vendorCreativeId).where(sql`${t.active}`),
+    index("delivery_creative_map_version_idx").on(t.creativeVersionId),
+    check("delivery_creative_map_ids_check", sql`char_length(btrim(${t.sourceSystem})) > 0 and char_length(btrim(${t.vendorCreativeId})) > 0`),
+    check("delivery_creative_map_active_check", sql`${t.active} = (${t.deactivatedAt} is null)`),
+  ],
+);
+
+/**
+ * Declared log coverage per booking line and device, written when a batch is applied: the interval the admin declared from the vendor export,
+ * clipped to the booking line. Known gaps stay on the batch. Never inferred from the presence or absence of events.
+ */
+export const deliveryCoverage = pgTable(
+  "delivery_coverage",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ingestionBatchId: uuid("ingestion_batch_id")
+      .notNull()
+      .references(() => ingestionBatch.id, { onDelete: "restrict" }),
+    bookingLineId: uuid("booking_line_id")
+      .notNull()
+      .references(() => bookingLine.id, { onDelete: "restrict" }),
+    deviceRef: text("device_ref").notNull(),
+    coveredFrom: timestamp("covered_from", { withTimezone: true }).notNull(),
+    coveredTo: timestamp("covered_to", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("delivery_coverage_key").on(t.ingestionBatchId, t.bookingLineId, t.deviceRef),
+    index("delivery_coverage_line_idx").on(t.bookingLineId, t.deviceRef),
+    check("delivery_coverage_range_check", sql`${t.coveredTo} > ${t.coveredFrom} and char_length(btrim(${t.deviceRef})) > 0`),
   ],
 );
 
