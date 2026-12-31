@@ -27,7 +27,8 @@ Date of review: recorded with the Release B foundation work. Source checklist: `
 | Site economics re-evaluation | Nothing | Real collections, reliability and renewals | Open |
 
 ## Not exercisable in the sandbox
-- Vercel Blob (no network, no store). See ADR 0005.
+- Vercel Blob (no network, no store). See ADR 0005. B6 (ADR 0010) is tested with the in-memory adapter only. **Real Vercel Blob was NOT exercised and no Blob adapter exists.**
+- Malware scanning. **No real scanner was exercised**; only the test scanner (EICAR string) and the "not configured" state that blocks release from quarantine.
 - Neon, including btree_gist support there. Embedded PostgreSQL 18.7 was verified; Neon was not. See ADR 0005.
 - Real Google OAuth flow for advertisers (already untested for staff, ADR 0002).
 - Any CMS, device or supplier.
@@ -52,3 +53,11 @@ Date of review: recorded with the Release B foundation work. Source checklist: `
 
 ## Owner decisions still needed
 Invitation token delivery (B2 is manual: staff copy the one-time link and send it themselves; no email carries tokens, and the owner must decide whether to add a delivery channel), unverified live Google sign-in for advertisers (only seeded test sessions have been exercised), lead-to-organization link and organization suspend (not built in B2), placement and permits, rights agreement, inspections, insurance, quote terms, written acceptance wording (terms version) and tax labels, payment workflow, CMS and hardware, advertiser sign-in method, upload scanning and retention, host share, whether to add `lead.organization_id`, Neon btree_gist confirmation, and approval to lift the production guard.
+
+## Founder steps for B6 (creative storage)
+1. Create a private Vercel Blob store and set `BLOB_STORE_ID`, `BLOB_READ_WRITE_TOKEN` and `BLOB_WEBHOOK_PUBLIC_KEY` in the host environment only. Never commit them.
+2. Ask for the Vercel Blob adapter to be written and verified against the installed `@vercel/blob` typings (private store, client upload token). Until then `CREATIVE_STORAGE_MODE=vercel-blob` answers 503 `STORAGE_DISABLED`; keep the mode `off` in production.
+3. Decide the malware scanner (vendor or service) and approve integrating it behind the `MalwareScanner` port. Until then every upload stays QUARANTINED and only an audited admin override releases it.
+4. Approve or change the quarantine and failed-upload retention (proposal: 14 days, `CREATIVE_QUARANTINE_RETENTION_DAYS`) and decide how to handle quarantined assets that already have a version (never purged today).
+5. Decide the creative expiry policy (`creative_version.expires_at` is not set by code) and the rights and regulated-sector clearance wording.
+6. Decide whether MP4 stays an offline vendor process (it is refused in software).

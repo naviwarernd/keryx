@@ -175,6 +175,8 @@ Response 201: {"data":{"reference":"KX-7M9QT4V2","received":true},"requestId":".
 | GET /api/v1/portal/assets/:id | own org authorized approved downloadable file; signed short-lived URL or secure stream |
 | POST /api/v1/portal/bookings/:id/renewal | create linked lead, idempotent |
 | GET/POST /api/v1/admin/settlements [/:id] | draft manual host statement + approved paid marker |
+**B6 implementation notes (0.17.0):** creative routes are `POST /api/v1/portal/bookings/:id/creative/upload-token`, `POST .../creative/complete`, `GET /api/v1/portal/assets/:id` (VERIFIED only, owning organization, same-origin stream), admin `GET /api/v1/admin/creatives`, `POST .../creatives/:id/review`, `POST .../creatives/:id/scan-override`, `GET .../creatives/:id/download`, `POST .../creatives/purge`, and `GET /api/cron/purge-creatives`. Migration 0008 adds scan, override and retention columns to `file_asset` and rights text version and `expires_at` to `creative_version`. `file_asset` has no booking column (see ADR 0010). `CREATIVE_STORAGE_MODE=off` answers 503 `STORAGE_DISABLED`.
+
 Admin endpoints ADMIN; portal membership scoped as table. Specific schemas derive required columns and transitions; return safe DTOs, never accept direct price/payment/creative state from applicant. For large upload send directly to storage with scoped token; private signed URLs short expiry, no log. Webhooks if later adopted separate signed/idempotent service endpoints. No fake API endpoint implementation in A.
 
 References: [Postgres range exclusions](https://www.postgresql.org/docs/current/rangetypes.html), [Next.js Route Handlers](https://nextjs.org/docs/app/getting-started/route-handlers), [Vercel private Blob security](https://vercel.com/docs/vercel-blob/security).
