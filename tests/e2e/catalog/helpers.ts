@@ -168,3 +168,70 @@ export async function unitId(file: string, placement: string, unitKey: string): 
   if (!id) throw new Error(`no unit ${unitKey}`);
   return id;
 }
+
+/** Creates an active organization through the admin page. Returns its display name. */
+export async function createOrganization(page: Page, prefix = "Synthetic Org"): Promise<string> {
+  const name = `${prefix} ${uniq("o")}`;
+  await page.goto("/admin/organizations");
+  await page.locator("#o-name").fill(name);
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await expect(page.getByText("Organization created.")).toBeVisible();
+  return name;
+}
+
+/** A published, eligible wall with its single unit created (open ended). Returns the fixture and the placement id. */
+export async function createSellableWall(page: Page, label?: string): Promise<{ fixture: Fixture; id: string }> {
+  const fixture = await createPublished(page, { label });
+  const id = await placementId(CATALOG_DB_FILE, fixture.slug);
+  await page.goto(`/admin/inventory/${id}`);
+  await page.getByLabel("Open ended (no first day)").check();
+  await page.getByLabel("Open ended (no last day)").check();
+  await page.getByRole("button", { name: "Save capacity" }).click();
+  await expect(page.getByTestId("inventory-notice")).toContainText("Capacity saved.");
+  return { fixture, id };
+}
+
+export type LineEntry = { placement?: string; format?: "WALL" | "SCREEN"; start: string; end: string; quantity?: string; rate: string; media: string; production: string; discount: string; tax: string; scope?: string };
+
+/** Fills line row `i` on a quote form. Every amount is typed: nothing is defaulted. Synthetic numbers only. */
+export async function fillLine(page: Page, i: number, line: LineEntry): Promise<void> {
+  const f = (name: string) => page.locator(`#line-${i}-${name}`);
+  if (line.placement) await f("placement").selectOption(line.placement);
+  await f("format").selectOption(line.format ?? "WALL");
+  await f("start").fill(line.start);
+  await f("end").fill(line.end);
+  await f("quantity").fill(line.quantity ?? "1");
+  await f("rate").fill(line.rate);
+  await f("media").fill(line.media);
+  await f("production").fill(line.production);
+  await f("discount").fill(line.discount);
+  await f("tax").fill(line.tax);
+  if (line.scope) await f("scope").fill(line.scope);
+}
+
+export const SYNTHETIC_LINE = { rate: "100000", media: "120000", production: "5000", discount: "1000", tax: "2500" } as const;
+
+/** Creates a draft quote for an organization through /admin/quotes/new and returns to the detail page. */
+export async function createDraftQuote(page: Page, orgName: string, line: LineEntry, validDays = 30): Promise<string> {
+  await page.goto("/admin/quotes/new");
+  await page.locator("#q-org").selectOption({ label: orgName });
+  await page.locator("#q-valid").fill(`${inDays(validDays)}T12:00`);
+  await fillLine(page, 0, line);
+  await page.getByRole("button", { name: "Create draft quote" }).click();
+  await expect(page.getByTestId("quote-notice")).toContainText("Draft quote created.");
+  return page.url().split("/admin/quotes/")[1]?.split("?")[0] ?? "";
+}
+
+export async function sendQuote(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Send quote" }).click();
+  await expect(page.getByTestId("quote-notice")).toContainText("Quote sent.");
+}
+
+/**
+ * A datetime-local value for "acceptance received" that is not before the quote was sent and not in the future.
+ * The input has whole-second precision, so wait a little first to be sure the truncated time is after the send time.
+ */
+export async function acceptanceNow(page: Page): Promise<string> {
+  await page.waitForTimeout(1100);
+  return new Date().toISOString().slice(0, 19);
+}

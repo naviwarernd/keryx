@@ -156,4 +156,14 @@ Staff convert an eligible placement into its unit set at `/admin/inventory` (lis
 - A wall gets one unit (`WALL-1`). A screen gets the approved number of paid units and host reserved units (never sellable). Counts and first and last active days are typed in by staff, with an explicit "open ended" choice for dates. Nothing is defaulted. The "8 paid and 2 host, 100 second loop" figure appears only as labelled illustrative help text.
 - New units need the commitment gate (published, READY, every approval verified and in date). A placement that fails it shows the missing items with a link to its site. Reductions are allowed but refused while an active reservation would be affected (service check plus a database trigger from migration `0004`). Approvals expiring within 30 days are called out.
 - API: `GET /api/v1/admin/inventory[?placementId=]`, `POST /api/v1/admin/placements/[id]/units` (set capacity, `expectedVersion` is the placement version), `PATCH /api/v1/admin/units/[id]` (unit version). Public catalog DTOs and seeds are unchanged; units are never public.
-- Reservations, quotes and bookings are still not built (B4). Screenshots: `docs/screenshots/inventory-*`.
+- Screenshots: `docs/screenshots/inventory-*`.
+
+### B4 quote and reservation engine (0.15.0)
+
+Staff create quotes, hold inventory, record written acceptance and confirm a booking at `/admin/quotes`, `/admin/quotes/new` and `/admin/quotes/[id]`, behind `ENABLE_PILOT_PORTAL` (pages, server actions, API and the cron route answer 404 with the flag off; the "Quotes" nav entry appears only with the flag on).
+
+- Prices are typed by the founder per quote line, in whole pesewas (GHS). There are no default rates and tax is a typed amount and label, never calculated. A sent quote is frozen; changes are a new revision.
+- A line with no placement, or with a placement that is not eligible, makes the quote conditional ("subject to approvals and site availability"). A conditional quote cannot be held or confirmed.
+- Hold: one transaction for all lines, locking unit rows in a fixed order, with an explicit UTC expiry (48 hours unless the founder sets another value). The database exclusion constraint is the final arbiter; any conflict rolls the whole hold back and returns `AVAILABILITY_CONFLICT`. Confirm needs written acceptance details and an unexpired hold, turns the hold into COMMITTED rows and creates exactly one booking. No invoice or payment request is created (B5). Booking cancellation is B5.
+- Expiry runs on read and write, from an admin "Expire due holds" action and from the optional `GET /api/cron/expire-holds` route (needs `CRON_SECRET`, not scheduled in `vercel.json`).
+- Decisions: `docs/adr/0008`. Screenshots (synthetic fixtures in a disposable database): `docs/screenshots/admin-quote*`.

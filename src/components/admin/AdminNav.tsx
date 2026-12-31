@@ -10,10 +10,11 @@ const ITEMS = [
   { href: "/admin/locations", label: "Locations" },
   { href: "/admin/inventory", label: "Inventory", portalOnly: true },
   { href: "/admin/organizations", label: "Organizations", portalOnly: true },
+  { href: "/admin/quotes", label: "Quotes", portalOnly: true },
   { href: "/admin/settings", label: "Settings" },
 ] as const satisfies ReadonlyArray<{ href: string; label: string; portalOnly?: boolean }>;
 
-/** The Inventory and Organizations entries are shown only when the pilot portal flag is on. */
+/** The Inventory, Organizations and Quotes entries are shown only when the pilot portal flag is on. */
 export function AdminNav({ showPortalPages = false }: { showPortalPages?: boolean }) {
   const pathname = usePathname();
   return (

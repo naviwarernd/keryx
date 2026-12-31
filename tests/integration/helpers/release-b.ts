@@ -77,8 +77,9 @@ export async function insertQuoteFixture(pool: Pool, placementOverrides: Record<
 }
 
 export async function acceptQuote(pool: Pool, f: Pick<QuoteFixture, "quoteId" | "staffId">): Promise<void> {
+  await pool.query(`UPDATE quote SET status = 'SENT', sent_at = now(), valid_until = now() + interval '7 days' WHERE id = $1 AND status = 'DRAFT'`, [f.quoteId]);
   await pool.query(
-    `UPDATE quote SET status = 'ACCEPTED', valid_until = now() + interval '7 days', accepted_at = now(), accepted_by = $2, terms_version = 'terms-test', contract_ref = 'SYNTHETIC-PROOF' WHERE id = $1`,
+    `UPDATE quote SET status = 'ACCEPTED', accepted_at = now(), accepted_by = $2, terms_version = 'terms-test', contract_ref = 'SYNTHETIC-PROOF' WHERE id = $1`,
     [f.quoteId, f.staffId],
   );
 }
