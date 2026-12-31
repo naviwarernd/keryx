@@ -73,6 +73,15 @@ const envSchema = z
       fail("ENABLE_PILOT_PORTAL", "must be false in production until B12 and founder approval");
     }
 
+    // Portal and admin write limits are keyed by an HMAC and silently skipped without this secret (checkAdminRateLimit). A deployed preview with
+    // the portal on must not run unthrottled, so the secret is required there (found by the B11 rate limit tests; ADR 0014).
+    if (env.ENABLE_PILOT_PORTAL && env.APP_ENV === "preview" && !env.RATE_LIMIT_HMAC_SECRET) {
+      fail("RATE_LIMIT_HMAC_SECRET", "required when ENABLE_PILOT_PORTAL=true in preview (portal and admin write rate limits depend on it)");
+    }
+    if (env.ENABLE_PILOT_PORTAL && env.BETTER_AUTH_SECRET && env.RATE_LIMIT_HMAC_SECRET === env.BETTER_AUTH_SECRET) {
+      fail("RATE_LIMIT_HMAC_SECRET", "must differ from BETTER_AUTH_SECRET");
+    }
+
     // Previews never deliver live email: they may hold test data and share no real recipients.
     if (env.APP_ENV === "preview" && env.EMAIL_MODE === "resend") {
       fail("EMAIL_MODE", "resend is not allowed in preview; previews use log mode");

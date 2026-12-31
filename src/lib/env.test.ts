@@ -68,10 +68,18 @@ describe("env defaults fail closed", () => {
 
   it("allows the pilot portal flag outside production only", () => {
     for (const APP_ENV of ["development", "test", "preview"]) {
-      expect(parseEnv({ APP_ENV, ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
+      expect(parseEnv({ APP_ENV, ENABLE_PILOT_PORTAL: "true", RATE_LIMIT_HMAC_SECRET: "r".repeat(40) }).ENABLE_PILOT_PORTAL).toBe(true);
     }
     expect(parseEnv({ ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
     expect(() => parseEnv({ ...productionBase, ...emailReady, ENABLE_PILOT_PORTAL: "true" })).toThrow(/ENABLE_PILOT_PORTAL.*B12/);
+  });
+
+  it("a preview with the portal on requires the rate limit secret, which must differ from the auth secret", () => {
+    expect(() => parseEnv({ APP_ENV: "preview", ENABLE_PILOT_PORTAL: "true" })).toThrow(/RATE_LIMIT_HMAC_SECRET.*required/);
+    expect(() => parseEnv({ APP_ENV: "preview", ENABLE_PILOT_PORTAL: "true", BETTER_AUTH_SECRET: "s".repeat(40), RATE_LIMIT_HMAC_SECRET: "s".repeat(40) })).toThrow(/must differ/);
+    // Flag off: nothing is required. Development and test keep working without the secret (limits are skipped there by design).
+    expect(parseEnv({ APP_ENV: "preview" }).ENABLE_PILOT_PORTAL).toBe(false);
+    expect(parseEnv({ APP_ENV: "development", ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
   });
 
   it("isPilotPortalEnabled fails closed", () => {
@@ -139,7 +147,7 @@ describe("preview environment", () => {
   });
 
   it("defaults the pilot portal off and allows it when explicitly enabled", () => {
-    expect(parseEnv({ ...previewBase, ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
+    expect(parseEnv({ ...previewBase, ENABLE_PILOT_PORTAL: "true", RATE_LIMIT_HMAC_SECRET: "r".repeat(40) }).ENABLE_PILOT_PORTAL).toBe(true);
     expect(parseEnv(previewBase).ENABLE_PILOT_PORTAL).toBe(false);
   });
 
