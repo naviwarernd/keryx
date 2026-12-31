@@ -204,4 +204,31 @@ describe("least-privilege runtime role", () => {
     expect((await database.pool.query(`SELECT count(*)::int AS n FROM lead_note WHERE lead_id = $1`, [row.id])).rows[0].n).toBe(1);
     expect((await database.pool.query(`SELECT count(*)::int AS n FROM audit_event`)).rows[0].n).toBeGreaterThan(before);
   });
+
+  it("runs hold, expiry, release, hold again and confirm as that role: every new B4 write path needs no extra privilege", async () => {
+    const { publicSettings } = schema;
+    const { createEligiblePlacement } = await import("./helpers/commercial");
+    const quotes = await import("../../src/modules/quotes/service");
+    const reservations = await import("../../src/modules/reservations/service");
+    const roleDb = drizzle(rolePool, { schema }) as never;
+    const staffId = await insertStaff(database.pool);
+    await database.db.insert(publicSettings).values({ id: 1 }).onConflictDoNothing();
+    const orgId = (await database.pool.query<{ id: string }>(`INSERT INTO organization (display_name) VALUES ('SYNTHETIC org') RETURNING id`)).rows[0]!.id;
+    const now = new Date("2030-06-01T12:00:00Z");
+    const placement = await createEligiblePlacement(database, staffId, "WALL", { now, photoExists: async () => true }, 901);
+    const c = { userId: staffId };
+    const draft = await quotes.createQuote(roleDb, c, { organizationId: orgId, validUntil: "2030-07-01T00:00:00Z", holdDurationHours: 1, lines: [{ placementId: placement.placementId, format: "WALL", startDate: "2031-01-01", endDate: "2031-01-08", quantity: 1, unitRatePesewas: 1, mediaPesewas: 1, productionPesewas: 0, discountPesewas: 0, taxPesewas: 0 }] }, undefined, { now });
+    const sent = await quotes.sendQuote(roleDb, c, draft.quote.id, { expectedVersion: draft.quote.version }, undefined, { now });
+    const held = await reservations.holdQuote(roleDb, c, sent.quote.id, { expectedVersion: sent.quote.version }, { idempotencyKey: "role-key-12345" }, { now });
+    const swept = await reservations.expireDueHoldsAction(roleDb, c, {}, undefined, { now: new Date(now.getTime() + 2 * 3_600_000) });
+    expect(swept.expiredHolds).toBe(1);
+    const again = await reservations.holdQuote(roleDb, c, sent.quote.id, { expectedVersion: held.data.quote.version }, {}, { now: new Date(now.getTime() + 3 * 3_600_000) });
+    const released = await reservations.releaseQuoteHold(roleDb, c, sent.quote.id, { expectedVersion: again.data.quote.version }, {}, { now });
+    const third = await reservations.holdQuote(roleDb, c, sent.quote.id, { expectedVersion: released.data.quote.version }, {}, { now });
+    const done = await reservations.confirmQuote(roleDb, c, sent.quote.id, { expectedVersion: third.data.quote.version, termsVersion: "terms-test-1", contractRef: "SYNTHETIC-PROOF", acceptanceReceivedAt: new Date(now.getTime() + 60_000).toISOString() }, {}, { now: new Date(now.getTime() + 120_000) });
+    expect(done.data.booking.status).toBe("CONFIRMED");
+    expect((await database.pool.query(`SELECT count(*)::int AS n FROM reservation WHERE state = 'COMMITTED'`)).rows[0].n).toBeGreaterThanOrEqual(1);
+    // The role still cannot delete a booking or loosen an immutable row.
+    expect(await sqlState(rolePool.query(`DELETE FROM booking WHERE id = $1`, [done.data.booking.id]))).toBe(INTEGRITY);
+  });
 });

@@ -50,7 +50,7 @@ export async function unverify(database: TestDatabase, id: string): Promise<void
   await database.db.update(user).set({ emailVerified: false }).where(eq(user.id, id));
 }
 
-export type CallOptions = { cookie?: string; origin?: string | null; body?: unknown; rawBody?: string };
+export type CallOptions = { cookie?: string; origin?: string | null; body?: unknown; rawBody?: string; headers?: Record<string, string> };
 
 /** Invokes a Route Handler function the way Next would, with cookie, origin and JSON body. */
 export async function call(
@@ -62,6 +62,7 @@ export async function call(
 ): Promise<Response> {
   const headers = new Headers();
   if (options.cookie) headers.set("cookie", options.cookie);
+  for (const [k, v] of Object.entries(options.headers ?? {})) headers.set(k, v);
   if (options.origin !== null && method !== "GET") headers.set("origin", options.origin ?? ORIGIN);
   const raw = options.rawBody ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined);
   if (raw !== undefined) headers.set("content-type", "application/json");
@@ -79,6 +80,7 @@ export async function callRoute(
 ): Promise<Response> {
   const headers = new Headers();
   if (options.cookie) headers.set("cookie", options.cookie);
+  for (const [k, v] of Object.entries(options.headers ?? {})) headers.set(k, v);
   if (options.origin !== null && method !== "GET") headers.set("origin", options.origin ?? ORIGIN);
   const raw = options.rawBody ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined);
   if (raw !== undefined) headers.set("content-type", "application/json");

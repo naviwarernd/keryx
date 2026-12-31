@@ -5,6 +5,7 @@ import { assertActiveAdmin } from "@/modules/admin/authz";
 import { recordAuditEvent } from "@/modules/audit/repo";
 import type { StaffContext } from "@/modules/identity/access";
 import { isPlacementEligibleForCommitments } from "@/modules/inventory/service";
+import { expireDueHeld } from "@/modules/reservations/repo";
 import { isUuid } from "@/modules/leads/query";
 import { conditionalLabel, isLineConditional, isQuoteConditional } from "./conditional";
 import { accraToday, validateRange } from "./dates";
@@ -149,7 +150,7 @@ function toLineDto(l: repo.LineRow): LineDto {
   };
 }
 
-async function detail(executor: DbExecutor, id: string): Promise<QuoteDetail> {
+export async function quoteDetail(executor: DbExecutor, id: string): Promise<QuoteDetail> {
   const q = await repo.findQuote(executor, id);
   if (!q) throw notFound();
   const [org, lines, holds, events, next] = await Promise.all([
@@ -191,7 +192,7 @@ async function detail(executor: DbExecutor, id: string): Promise<QuoteDetail> {
  * with SKIP LOCKED so concurrent sweeps never wait on each other. Never uses NOW() in a constraint: `now` is explicit.
  * Internal (no staff context): callers authorize first, or it runs from the secured cron route.
  */
-export async function expireDueQuotes(db: Database, now: Date, limit = SWEEP_BATCH, requestId?: string): Promise<{ expired: number; releasedHolds: number }> {
+export async function expireDueQuotes(db: Database, now: Date, limit = SWEEP_BATCH, requestId?: string): Promise<{ expired: number; releasedHolds: number; expiredHolds: number }> {
   return db.transaction(async (tx) => {
     const ids = await repo.dueSentQuoteIds(tx, now, Math.max(1, Math.min(limit, 500)));
     let released = 0;
@@ -204,7 +205,9 @@ export async function expireDueQuotes(db: Database, now: Date, limit = SWEEP_BAT
       released += n;
       await recordAuditEvent(tx, { actorType: "SYSTEM", entityType: "quote", entityId: id, action: "QUOTE_EXPIRED", metadata: { releasedHolds: n, revision: q.revision }, requestId });
     }
-    return { expired: ids.length, releasedHolds: released };
+    // Opportunistic expiry of lapsed holds that belong to quotes still SENT (their rows are explicitly moved to EXPIRED).
+    const expiredHolds = await expireDueHeld(tx, now, Math.max(1, Math.min(limit * 4, 500)));
+    return { expired: ids.length, releasedHolds: released, expiredHolds };
   });
 }
 
@@ -223,7 +226,7 @@ export async function getQuote(db: Database, ctx: Ctx, id: string, deps: QuoteDe
   await assertActiveAdmin(db, ctx);
   if (!isUuid(id)) throw notFound();
   await expireDueQuotes(db, deps.now ?? new Date());
-  return detail(db, id);
+  return quoteDetail(db, id);
 }
 
 // ---------------------------------------------------------------- create and edit
@@ -266,7 +269,7 @@ export async function createQuote(db: Database, ctx: Ctx, input: unknown, reques
         });
         return created.id;
       });
-      return await detail(db, id);
+      return await quoteDetail(db, id);
     } catch (error) {
       if (attempt < 3 && isUniqueViolation(error, "quote_reference_key")) continue;
       throw error;
@@ -311,7 +314,7 @@ export async function updateQuote(db: Database, ctx: Ctx, id: string, input: unk
       requestId,
     });
   });
-  return detail(db, id);
+  return quoteDetail(db, id);
 }
 
 // ---------------------------------------------------------------- link (explicit, audited)
@@ -353,7 +356,7 @@ export async function linkQuote(db: Database, ctx: Ctx, id: string, input: unkno
       await recordAuditEvent(tx, { actorType: "USER", actorId: ctx.userId, entityType: "quote", entityId: id, action: e.action, metadata: { ...e.metadata, version: row.version }, requestId });
     }
   });
-  return detail(db, id);
+  return quoteDetail(db, id);
 }
 
 // ---------------------------------------------------------------- send, close, amend
@@ -406,7 +409,7 @@ export async function sendQuote(db: Database, ctx: Ctx, id: string, input: unkno
       requestId,
     });
   });
-  return detail(db, id);
+  return quoteDetail(db, id);
 }
 
 /** DECLINED (from SENT) or WITHDRAWN (from DRAFT or SENT). Releases any holds. Never frees delivered dates (B4 has no live bookings). */
@@ -425,7 +428,7 @@ export async function closeQuote(db: Database, ctx: Ctx, id: string, input: unkn
     if (q.version !== d.expectedVersion) throw new AdminError("VERSION_CONFLICT", STALE);
     await closeLocked(tx, q, d.status, d.reason, now, ctx, requestId);
   });
-  return detail(db, id);
+  return quoteDetail(db, id);
 }
 
 async function closeLocked(tx: DbExecutor, q: repo.QuoteRow, status: Extract<QuoteStatus, "DECLINED" | "WITHDRAWN">, reason: string, now: Date, ctx: Ctx, requestId?: string): Promise<void> {
@@ -512,5 +515,5 @@ export async function amendQuote(db: Database, ctx: Ctx, id: string, input: unkn
     });
     return created.id;
   });
-  return detail(db, newId);
+  return quoteDetail(db, newId);
 }
