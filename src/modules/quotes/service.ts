@@ -5,7 +5,8 @@ import { assertActiveAdmin } from "@/modules/admin/authz";
 import { recordAuditEvent } from "@/modules/audit/repo";
 import type { StaffContext } from "@/modules/identity/access";
 import { isPlacementEligibleForCommitments } from "@/modules/inventory/service";
-import { expireDueHeld } from "@/modules/reservations/repo";
+import { expireDueHeld, lockUnitsOfQuotes } from "@/modules/reservations/repo";
+import { isRetryableTransactionError } from "@/modules/reservations/pure";
 import { isUuid } from "@/modules/leads/query";
 import { conditionalLabel, isLineConditional, isQuoteConditional } from "./conditional";
 import { accraToday, validateRange } from "./dates";
@@ -24,7 +25,10 @@ import { DEFAULT_HOLD_HOURS, type LineDto, type QuoteDetail, type QuoteStatus, t
  */
 
 type Ctx = Pick<StaffContext, "userId">;
-export type QuoteDeps = { now?: Date };
+export type QuoteDeps = { now?: Date; sleep?: (ms: number) => Promise<void> };
+
+const SWEEP_ATTEMPTS = 4;
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const STALE = "This quote changed since you loaded it. Reload and try again.";
 const invalid = (fields: Record<string, string>) => new AdminError("VALIDATION_ERROR", "Review the fields", fields);
@@ -192,18 +196,38 @@ export async function quoteDetail(executor: DbExecutor, id: string): Promise<Quo
  * with SKIP LOCKED so concurrent sweeps never wait on each other. Never uses NOW() in a constraint: `now` is explicit.
  * Internal (no staff context): callers authorize first, or it runs from the secured cron route.
  */
-export async function expireDueQuotes(db: Database, now: Date, limit = SWEEP_BATCH, requestId?: string): Promise<{ expired: number; releasedHolds: number; expiredHolds: number }> {
+export async function expireDueQuotes(db: Database, now: Date, limit = SWEEP_BATCH, requestId?: string, sleep: (ms: number) => Promise<void> = defaultSleep): Promise<{ expired: number; releasedHolds: number; expiredHolds: number }> {
+  // Bounded retry on deadlock or serialization failure, like hold and confirm, so a lost lock race never fails a request.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await sweepOnce(db, now, limit, requestId);
+    } catch (error) {
+      if (!isRetryableTransactionError(error) || attempt >= SWEEP_ATTEMPTS) throw error;
+      await sleep(10 * attempt + Math.floor(Math.random() * 15));
+    }
+  }
+}
+
+/**
+ * Lock order, the same as hold: quote, then units (placement, unit key, id), then reservation rows. All due quotes are locked
+ * and all their units are locked before any reservation row is written, so the sweep never holds a row while waiting for a unit.
+ */
+async function sweepOnce(db: Database, now: Date, limit: number, requestId?: string): Promise<{ expired: number; releasedHolds: number; expiredHolds: number }> {
   return db.transaction(async (tx) => {
     const ids = await repo.dueSentQuoteIds(tx, now, Math.max(1, Math.min(limit, 500)));
-    let released = 0;
+    const live: Array<{ id: string; version: number; revision: number }> = [];
     for (const id of ids) {
       const q = await repo.lockQuote(tx, id);
-      if (!q || q.status !== "SENT") continue;
-      const row = await repo.updateQuoteRow(tx, id, q.version, { status: "EXPIRED", closedAt: now });
+      if (q && q.status === "SENT") live.push({ id, version: q.version, revision: q.revision });
+    }
+    await lockUnitsOfQuotes(tx, live.map((l) => l.id));
+    let released = 0;
+    for (const q of live) {
+      const row = await repo.updateQuoteRow(tx, q.id, q.version, { status: "EXPIRED", closedAt: now });
       if (!row) continue;
-      const n = await repo.releaseHeldRows(tx, id);
+      const n = await repo.releaseHeldRows(tx, q.id);
       released += n;
-      await recordAuditEvent(tx, { actorType: "SYSTEM", entityType: "quote", entityId: id, action: "QUOTE_EXPIRED", metadata: { releasedHolds: n, revision: q.revision }, requestId });
+      await recordAuditEvent(tx, { actorType: "SYSTEM", entityType: "quote", entityId: q.id, action: "QUOTE_EXPIRED", metadata: { releasedHolds: n, revision: q.revision }, requestId });
     }
     // Opportunistic expiry of lapsed holds that belong to quotes still SENT (their rows are explicitly moved to EXPIRED).
     const expiredHolds = await expireDueHeld(tx, now, Math.max(1, Math.min(limit * 4, 500)));
@@ -217,7 +241,7 @@ export async function listQuotes(db: Database, ctx: Ctx, query: unknown, deps: Q
   const parsed = listQuotesSchema.safeParse(query ?? {});
   await assertActiveAdmin(db, ctx);
   if (!parsed.success) throw invalid(quoteZodFields(parsed.error));
-  await expireDueQuotes(db, deps.now ?? new Date());
+  await expireDueQuotes(db, deps.now ?? new Date(), undefined, undefined, deps.sleep);
   const rows = await repo.listQuoteRows(db, parsed.data);
   return rows.map((r): QuoteSummary => ({ ...toSummary(r.quote), organizationName: r.organizationName, lineCount: r.lineCount }));
 }
@@ -225,7 +249,7 @@ export async function listQuotes(db: Database, ctx: Ctx, query: unknown, deps: Q
 export async function getQuote(db: Database, ctx: Ctx, id: string, deps: QuoteDeps = {}): Promise<QuoteDetail> {
   await assertActiveAdmin(db, ctx);
   if (!isUuid(id)) throw notFound();
-  await expireDueQuotes(db, deps.now ?? new Date());
+  await expireDueQuotes(db, deps.now ?? new Date(), undefined, undefined, deps.sleep);
   return quoteDetail(db, id);
 }
 
@@ -371,7 +395,7 @@ export async function sendQuote(db: Database, ctx: Ctx, id: string, input: unkno
   if (!isUuid(id)) throw notFound();
   if (!parsed.success) throw invalid(quoteZodFields(parsed.error));
   const now = deps.now ?? new Date();
-  await expireDueQuotes(db, now);
+  await expireDueQuotes(db, now, undefined, undefined, deps.sleep);
   await db.transaction(async (tx) => {
     await assertActiveAdmin(tx, ctx);
     const q = await repo.lockQuote(tx, id);
@@ -420,7 +444,7 @@ export async function closeQuote(db: Database, ctx: Ctx, id: string, input: unkn
   if (!parsed.success) throw invalid(quoteZodFields(parsed.error));
   const d = parsed.data;
   const now = deps.now ?? new Date();
-  await expireDueQuotes(db, now);
+  await expireDueQuotes(db, now, undefined, undefined, deps.sleep);
   await db.transaction(async (tx) => {
     await assertActiveAdmin(tx, ctx);
     const q = await repo.lockQuote(tx, id);
@@ -458,7 +482,7 @@ export async function amendQuote(db: Database, ctx: Ctx, id: string, input: unkn
   if (!isUuid(id)) throw notFound();
   if (!parsed.success) throw invalid(quoteZodFields(parsed.error));
   const now = deps.now ?? new Date();
-  await expireDueQuotes(db, now);
+  await expireDueQuotes(db, now, undefined, undefined, deps.sleep);
   const newId = await db.transaction(async (tx) => {
     await assertActiveAdmin(tx, ctx);
     const q = await repo.lockQuote(tx, id);

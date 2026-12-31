@@ -28,12 +28,47 @@ export async function expireHeldOnUnits(tx: DbExecutor, unitIds: string[], now: 
   return rows.length;
 }
 
-/** Bounded sweep of due HELD rows anywhere. SKIP LOCKED so concurrent sweeps and holds never wait on each other. */
+/** Locks the given units in the same order hold uses (placement, unit key, id). With skipLocked, units another transaction holds are left out. */
+async function lockUnitsInOrder(tx: DbExecutor, unitIds: string[], skipLocked: boolean): Promise<string[]> {
+  if (unitIds.length === 0) return [];
+  const rows = await tx
+    .select({ id: inventoryUnit.id })
+    .from(inventoryUnit)
+    .where(inArray(inventoryUnit.id, unitIds))
+    .orderBy(asc(inventoryUnit.placementId), asc(inventoryUnit.unitKey), asc(inventoryUnit.id))
+    .for("update", skipLocked ? { skipLocked: true } : undefined);
+  return rows.map((r) => r.id);
+}
+
+/** Locks (in hold order, waiting if needed) every unit that currently carries a HELD row of the given quotes. Call after the quote locks, before touching reservation rows. */
+export async function lockUnitsOfQuotes(tx: DbExecutor, quoteIds: string[]): Promise<void> {
+  if (quoteIds.length === 0) return;
+  const rows = await tx
+    .select({ unitId: reservation.inventoryUnitId })
+    .from(reservation)
+    .innerJoin(quoteLine, eq(quoteLine.id, reservation.quoteLineId))
+    .where(and(inArray(quoteLine.quoteId, quoteIds), eq(reservation.state, "HELD")))
+    .groupBy(reservation.inventoryUnitId);
+  await lockUnitsInOrder(tx, rows.map((r) => r.unitId), false);
+}
+
+/**
+ * Bounded sweep of due HELD rows anywhere. Same lock order as hold: units first (SKIP LOCKED, a hold holding a unit expires its
+ * own due rows), then the rows (SKIP LOCKED), so the sweep never waits on a hold and cannot deadlock with one.
+ */
 export async function expireDueHeld(tx: DbExecutor, now: Date, limit: number): Promise<number> {
+  const candidates = await tx
+    .select({ unitId: reservation.inventoryUnitId })
+    .from(reservation)
+    .where(and(eq(reservation.state, "HELD"), lte(reservation.holdExpiresAt, now)))
+    .orderBy(asc(reservation.holdExpiresAt), asc(reservation.id))
+    .limit(limit);
+  const locked = await lockUnitsInOrder(tx, [...new Set(candidates.map((c) => c.unitId))], true);
+  if (locked.length === 0) return 0;
   const due = await tx
     .select({ id: reservation.id })
     .from(reservation)
-    .where(and(eq(reservation.state, "HELD"), lte(reservation.holdExpiresAt, now)))
+    .where(and(inArray(reservation.inventoryUnitId, locked), eq(reservation.state, "HELD"), lte(reservation.holdExpiresAt, now)))
     .orderBy(asc(reservation.holdExpiresAt), asc(reservation.id))
     .limit(limit)
     .for("update", { skipLocked: true });

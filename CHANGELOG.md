@@ -18,6 +18,14 @@ Release B, task B4 (quote and reservation engine). Behind `ENABLE_PILOT_PORTAL` 
 
 ### Changed
 - `quoteDetail` is exported for reuse; `expireDueQuotes` also expires lapsed holds.
+- Confirm repeats compare every acceptance field, and hold and confirm re-check line end dates and the organization status (see Fixed).
+
+### Fixed
+- The expiry sweep now runs inside the same bounded retry on deadlock and serialization errors as hold and confirm, including on read paths.
+- The sweep locks quotes, then units in hold order (placement, unit key, id), then reservation rows, and its row expiry uses `SKIP LOCKED`, so it cannot deadlock with a hold. Concurrency test added.
+- A repeated confirm with a different acceptance time, reference, terms version or note is refused with a typed error; an identical repeat still returns the existing booking.
+- Confirm re-checks that the organization is ACTIVE and fails closed without touching the hold.
+- Hold and confirm refuse lines whose end date has passed (Africa/Accra, end exclusive) with a typed validation error. Lines that started but have not ended can still be confirmed while the hold is live (ADR 0008).
 
 ## [0.14.0] - 2026-12-23
 

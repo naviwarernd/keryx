@@ -511,3 +511,133 @@ describe("authorization", () => {
     }
   });
 });
+
+describe("review follow-ups (B4)", () => {
+  const flaky = (failures: number) => {
+    let left = failures;
+    return new Proxy(database.db, {
+      get(target, prop) {
+        if (prop === "transaction" && left > 0) {
+          return () => {
+            left--;
+            return Promise.reject(Object.assign(new Error("deadlock detected"), { code: "40P01" }));
+          };
+        }
+        const v = Reflect.get(target, prop, target);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as never;
+  };
+
+  it("the expiry sweep retries a deadlock inside a bounded loop, and a persistent one still surfaces", async () => {
+    const f = await eligible("WALL");
+    const s = await sentQuote([line(f.placementId, "WALL")]);
+    const sleeps: number[] = [];
+    const sleep = async (ms: number) => void sleeps.push(ms);
+    const read = await quotes.getQuote(flaky(2), ctx(), s.quote.id, { now: NOW, sleep });
+    expect(read.quote.id).toBe(s.quote.id);
+    expect(sleeps).toHaveLength(2);
+    sleeps.length = 0;
+    const swept = await res.expireDueHoldsSystem(flaky(1), NOW, 5, undefined, sleep);
+    expect(swept.expiredQuotes).toBeGreaterThanOrEqual(0);
+    expect(sleeps).toHaveLength(1);
+    sleeps.length = 0;
+    await expect(quotes.getQuote(flaky(50), ctx(), s.quote.id, { now: NOW, sleep })).rejects.toMatchObject({ code: "40P01" });
+    expect(sleeps).toHaveLength(3);
+  });
+
+  it("sweeps, reads and holds that overlap on the same lapsed rows never deadlock (no retry was needed)", async () => {
+    let retries = 0;
+    const sleep = async () => void retries++;
+    for (let round = 0; round < 6; round++) {
+      const f = await eligible("SCREEN");
+      const a = await sentQuote([line(f.placementId, "SCREEN", { quantity: 3 })], { holdDurationHours: 1 });
+      const b = await sentQuote([line(f.placementId, "SCREEN", { quantity: 3 })]);
+      const c = await sentQuote([line(f.placementId, "SCREEN", { quantity: 2 })]);
+      await hold(a.quote.id, a.quote.version);
+      const later = at(90);
+      const results = await Promise.allSettled([
+        res.expireDueHoldsSystem(db(), later, 50, undefined, sleep),
+        res.expireDueHoldsAction(db(), ctx(), {}, undefined, { now: later, sleep }),
+        res.holdQuote(db(), ctx(), b.quote.id, { expectedVersion: b.quote.version }, {}, { now: later, sleep }),
+        res.holdQuote(db(), ctx(), c.quote.id, { expectedVersion: c.quote.version }, {}, { now: later, sleep }),
+        quotes.getQuote(db(), ctx(), a.quote.id, { now: later, sleep }),
+        quotes.listQuotes(db(), ctx(), {}, { now: later, sleep }),
+      ]);
+      expect(results.filter((r) => r.status === "rejected")).toEqual([]);
+      expect(await heldCount(a.quote.id)).toBe(0);
+      expect(await heldCount(b.quote.id)).toBe(3);
+      expect(await heldCount(c.quote.id)).toBe(2);
+    }
+    expect(retries).toBe(0);
+  });
+
+  it("a repeat confirm with any different acceptance field is a typed conflict; an identical repeat is idempotent", async () => {
+    const f = await eligible("WALL");
+    const s = await sentQuote([line(f.placementId, "WALL")]);
+    const held = await hold(s.quote.id, s.quote.version);
+    const v = held.data.quote.version;
+    const first = await confirm(s.quote.id, v, { note: "SYNTHETIC note" });
+    const same = await confirm(s.quote.id, v, { note: "SYNTHETIC note" });
+    expect(same.data.booking.id).toBe(first.data.booking.id);
+    for (const other of [{ note: "SYNTHETIC other" }, { note: undefined }, { acceptanceReceivedAt: at(31).toISOString() }, { termsVersion: "terms-test-2" }, { contractRef: "SYNTHETIC-OTHER" }]) {
+      const e = await errOf(confirm(s.quote.id, v, { note: "SYNTHETIC note", ...other }));
+      expect(e.code).toBe("INVALID_TRANSITION");
+      expect(e.message).toContain("different acceptance details");
+    }
+    expect((await q(`SELECT count(*)::int AS n FROM booking WHERE quote_id = $1`, [s.quote.id])).rows[0].n).toBe(1);
+    // A note-less first confirm repeats idempotently with no note too.
+    const g = await eligible("WALL");
+    const t = await sentQuote([line(g.placementId, "WALL")]);
+    const heldT = await hold(t.quote.id, t.quote.version);
+    const one = await confirm(t.quote.id, heldT.data.quote.version);
+    expect((await confirm(t.quote.id, heldT.data.quote.version)).data.booking.id).toBe(one.data.booking.id);
+  });
+
+  it("confirm re-checks that the organization is still ACTIVE and fails closed, keeping the hold", async () => {
+    for (const lifecycle of ["SUSPENDED", "ARCHIVED"]) {
+      const org = await insertOrganization(database.pool);
+      const f = await eligible("WALL");
+      const s = await sentQuote([line(f.placementId, "WALL")], { organizationId: org });
+      const held = await hold(s.quote.id, s.quote.version);
+      await q(`UPDATE organization SET lifecycle = $2 WHERE id = $1`, [org, lifecycle]);
+      const e = await errOf(confirm(s.quote.id, held.data.quote.version));
+      expect(e.code).toBe("VALIDATION_ERROR");
+      expect(e.fields).toHaveProperty("organizationId");
+      expect((await q(`SELECT count(*)::int AS n FROM booking WHERE quote_id = $1`, [s.quote.id])).rows[0].n).toBe(0);
+      expect((await q(`SELECT status FROM quote WHERE id = $1`, [s.quote.id])).rows[0].status).toBe("SENT");
+      expect(await heldCount(s.quote.id)).toBe(1);
+    }
+  });
+
+  it("hold fails closed with a typed validation error once a line has ended (Accra date, end exclusive)", async () => {
+    const f = await eligible("WALL");
+    const s = await sentQuote([line(f.placementId, "WALL", { startDate: "2030-06-01", endDate: "2030-06-05" })], { validUntil: "2030-07-01T00:00:00Z" });
+    // On the end date itself the line no longer runs (end exclusive): refused. Nothing is written.
+    const e = await errOf(res.holdQuote(db(), ctx(), s.quote.id, { expectedVersion: s.quote.version }, {}, { now: new Date("2030-06-05T00:00:00Z") }));
+    expect(e.code).toBe("VALIDATION_ERROR");
+    expect(e.fields).toHaveProperty("lines.0.endDate");
+    expect(await heldCount(s.quote.id)).toBe(0);
+    expect((await q(`SELECT version FROM quote WHERE id = $1`, [s.quote.id])).rows[0].version).toBe(s.quote.version);
+    // The day before the end date the line is still running: allowed.
+    const ok = await res.holdQuote(db(), ctx(), s.quote.id, { expectedVersion: s.quote.version }, {}, { now: new Date("2030-06-04T23:00:00Z") });
+    expect(ok.data.holds).toHaveLength(1);
+  });
+
+  it("confirm allows a line that already started while its hold is live, and refuses one that has since ended", async () => {
+    const f = await eligible("WALL");
+    const s = await sentQuote([line(f.placementId, "WALL", { startDate: "2030-06-01", endDate: "2030-06-10" })]);
+    const held = await hold(s.quote.id, s.quote.version);
+    const done = await confirm(s.quote.id, held.data.quote.version);
+    expect(done.data.booking.status).toBe("CONFIRMED");
+
+    const g = await eligible("WALL");
+    const t = await sentQuote([line(g.placementId, "WALL", { startDate: "2030-06-01", endDate: "2030-06-02" })], { holdDurationHours: 720 });
+    const heldT = await hold(t.quote.id, t.quote.version);
+    const e = await errOf(confirm(t.quote.id, heldT.data.quote.version, {}, {}, new Date("2030-06-02T01:00:00Z")));
+    expect(e.code).toBe("VALIDATION_ERROR");
+    expect(e.fields).toHaveProperty("lines.0.endDate");
+    expect((await q(`SELECT count(*)::int AS n FROM booking WHERE quote_id = $1`, [t.quote.id])).rows[0].n).toBe(0);
+    expect(await heldCount(t.quote.id)).toBe(1);
+  });
+});

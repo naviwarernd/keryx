@@ -8,7 +8,7 @@ import { isPlacementEligibleForCommitments } from "@/modules/inventory/service";
 import { isUuid } from "@/modules/leads/query";
 import { claimIdempotency, completeIdempotency, findIdempotency } from "@/modules/leads/repo";
 import { CONDITIONAL_LABEL } from "@/modules/quotes/types";
-import { envelope } from "@/modules/quotes/dates";
+import { accraToday, envelope } from "@/modules/quotes/dates";
 import * as quoteRepo from "@/modules/quotes/repo";
 import { expireDueQuotes, quoteDetail } from "@/modules/quotes/service";
 import { quoteZodFields } from "@/modules/quotes/schema";
@@ -62,6 +62,14 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 function availabilityConflict(fields: Record<string, string> = {}): AdminError {
   return new AdminError("AVAILABILITY_CONFLICT", "The requested capacity is no longer available. Nothing was held.", { ...fields, alternateEnquiry: ALTERNATE_HINT });
+}
+
+/** Fails closed with a typed validation error when a line has already ended (Africa/Accra date, end exclusive). Started lines are allowed. */
+function assertLinesNotEnded(lines: Array<{ endDate: string }>, now: Date): void {
+  const today = accraToday(now);
+  const fields: Record<string, string> = {};
+  for (const [i, l] of lines.entries()) if (l.endDate <= today) fields[`lines.${i}.endDate`] = "This line ends in the past";
+  if (Object.keys(fields).length) throw invalid(fields);
 }
 
 function parseKey(key: string | null | undefined): string | null {
@@ -131,7 +139,7 @@ export async function holdQuote(db: Database, ctx: Ctx, id: string, input: unkno
   const key = parseKey(options.idempotencyKey);
   const now = deps.now ?? new Date();
   const idem = key ? { scope: `quote.hold:${id}`, key, digest: payloadHash("hold", id, parsed.data) } : null;
-  await expireDueQuotes(db, now);
+  await expireDueQuotes(db, now, undefined, undefined, deps.sleep);
   return transact(db, idem, now, deps.sleep ?? defaultSleep, async (tx) => {
     await assertActiveAdmin(tx, ctx);
     const q = await quoteRepo.lockQuote(tx, id);
@@ -142,6 +150,7 @@ export async function holdQuote(db: Database, ctx: Ctx, id: string, input: unkno
     if (!q.validUntil || !isHoldLive(q.validUntil, now)) throw new AdminError("INVALID_TRANSITION", "This quote is past its validity. Create a new revision.");
     const lines = await quoteRepo.linesOf(tx, id);
     if (lines.length === 0) throw new AdminError("INVALID_TRANSITION", "This quote has no lines.");
+    assertLinesNotEnded(lines, now);
     if (lines.some((l) => l.placementId === null)) throw new AdminError("INVALID_TRANSITION", `This quote is ${CONDITIONAL_LABEL}. It cannot be held.`);
     const ordered = sortLinesForLocking(lines.map((l) => ({ ...l, placementId: l.placementId as string })));
 
@@ -196,7 +205,7 @@ export async function releaseQuoteHold(db: Database, ctx: Ctx, id: string, input
   const key = parseKey(options.idempotencyKey);
   const now = deps.now ?? new Date();
   const idem = key ? { scope: `quote.release:${id}`, key, digest: payloadHash("release", id, parsed.data) } : null;
-  await expireDueQuotes(db, now);
+  await expireDueQuotes(db, now, undefined, undefined, deps.sleep);
   return transact(db, idem, now, deps.sleep ?? defaultSleep, async (tx) => {
     await assertActiveAdmin(tx, ctx);
     const q = await quoteRepo.lockQuote(tx, id);
@@ -256,7 +265,7 @@ export async function getBookingForQuote(db: Database, ctx: Ctx, quoteId: string
 
 /**
  * Records the documented written acceptance and atomically converts the quote's HELD set into a booking.
- * Fails closed when the hold is missing, incomplete or expired. Repeating the identical confirm returns the existing booking.
+ * Fails closed when the hold is missing, incomplete or expired. Repeating the identical confirm (every acceptance field) returns the existing booking; different acceptance data is refused.
  */
 export async function confirmQuote(db: Database, ctx: Ctx, id: string, input: unknown, options: RequestOptions = {}, deps: ReservationDeps = {}): Promise<Replayable<ConfirmResult>> {
   const parsed = confirmQuoteSchema.safeParse(input);
@@ -268,7 +277,7 @@ export async function confirmQuote(db: Database, ctx: Ctx, id: string, input: un
   const now = deps.now ?? new Date();
   const receivedAt = new Date(d.acceptanceReceivedAt);
   const idem = key ? { scope: `quote.confirm:${id}`, key, digest: payloadHash("confirm", id, d) } : null;
-  await expireDueQuotes(db, now);
+  await expireDueQuotes(db, now, undefined, undefined, deps.sleep);
   return transact(db, idem, now, deps.sleep ?? defaultSleep, async (tx) => {
     await assertActiveAdmin(tx, ctx);
     const q = await quoteRepo.lockQuote(tx, id);
@@ -277,7 +286,12 @@ export async function confirmQuote(db: Database, ctx: Ctx, id: string, input: un
     // Identical repeat: the quote is already accepted with a booking. Same proof returns it, different proof is refused.
     if (q.status === "ACCEPTED") {
       const existing = await repo.findBookingByQuote(tx, id);
-      if (existing && q.termsVersion === d.termsVersion && q.contractRef === d.contractRef) {
+      const same =
+        q.termsVersion === d.termsVersion &&
+        q.contractRef === d.contractRef &&
+        q.acceptanceReceivedAt?.getTime() === receivedAt.getTime() &&
+        (q.acceptanceNote ?? null) === (d.note || null);
+      if (existing && same) {
         return { booking: await bookingView(tx, existing), quote: await quoteDetail(tx, id) };
       }
       throw new AdminError("INVALID_TRANSITION", "This quote is already accepted with different acceptance details.");
@@ -290,9 +304,13 @@ export async function confirmQuote(db: Database, ctx: Ctx, id: string, input: un
     if (receivedAt.getTime() > now.getTime()) fields.acceptanceReceivedAt = "The acceptance cannot be received in the future";
     else if (q.sentAt && receivedAt.getTime() < q.sentAt.getTime()) fields.acceptanceReceivedAt = "The acceptance cannot be received before the quote was sent";
     if (Object.keys(fields).length) throw invalid(fields);
+    const org = await quoteRepo.findOrganization(tx, q.organizationId);
+    if (!org || org.lifecycle !== "ACTIVE") throw invalid({ organizationId: "The organization is not active" });
 
     const lines = await quoteRepo.linesOf(tx, id);
     if (lines.length === 0 || lines.some((l) => l.placementId === null)) throw new AdminError("INVALID_TRANSITION", `This quote is ${CONDITIONAL_LABEL}. It cannot be confirmed.`);
+    // Lines that already started may still be confirmed (a live hold was placed while they had not ended). Lines that ended may not.
+    assertLinesNotEnded(lines, now);
     const heldRows = await repo.lockHeldForQuote(tx, id);
 
     // Fail closed: every line needs exactly its quantity of unexpired HELD rows for its own dates.
@@ -383,7 +401,7 @@ export async function expireDueHoldsAction(db: Database, ctx: Ctx, input: unknow
   const parsed = expireDueSchema.safeParse(input ?? {});
   await assertActiveAdmin(db, ctx);
   if (!parsed.success) throw invalid(quoteZodFields(parsed.error));
-  const result = await expireDueQuotes(db, deps.now ?? new Date(), parsed.data.limit ?? 100, requestId);
+  const result = await expireDueQuotes(db, deps.now ?? new Date(), parsed.data.limit ?? 100, requestId, deps.sleep);
   if (result.expired + result.releasedHolds + result.expiredHolds > 0) {
     await db.transaction(async (tx) => {
       await assertActiveAdmin(tx, ctx);
@@ -402,7 +420,7 @@ export async function expireDueHoldsAction(db: Database, ctx: Ctx, input: unknow
 }
 
 /** Cron entry: the same bounded sweep without a staff context. The route authenticates with CRON_SECRET first. */
-export async function expireDueHoldsSystem(db: Database, now: Date, limit: number, requestId?: string): Promise<ExpireDueResult> {
-  const r = await expireDueQuotes(db, now, limit, requestId);
+export async function expireDueHoldsSystem(db: Database, now: Date, limit: number, requestId?: string, sleep?: (ms: number) => Promise<void>): Promise<ExpireDueResult> {
+  const r = await expireDueQuotes(db, now, limit, requestId, sleep);
   return { expiredQuotes: r.expired, releasedHolds: r.releasedHolds, expiredHolds: r.expiredHolds };
 }
