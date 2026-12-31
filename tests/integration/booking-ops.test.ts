@@ -186,7 +186,7 @@ describe("scheduling gates", () => {
     expect((await errOf(ops.recordGateRecord(db(), ctx(), b.booking.id, "CREATIVE_APPROVED", { expectedVersion: await ver(b.booking.id), reason: "  " }))).code).toBe("VALIDATION_ERROR");
     expect((await errOf(ops.recordSchedule(db(), ctx(), b.booking.id, { expectedVersion: await ver(b.booking.id), operatingWindow: "", deviceReference: "x" }))).code).toBe("VALIDATION_ERROR");
     expect((await errOf(ops.recordGateRecord(db(), ctx(), b.booking.id, "CREATIVE_APPROVED", { expectedVersion: 99, reason: "ok" }))).code).toBe("VERSION_CONFLICT");
-    await go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE" }, T_BEFORE);
+    await go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE", retainFundsAcknowledged: true }, T_BEFORE);
     expect((await errOf(creative(b))).code).toBe("INVALID_TRANSITION");
     expect((await errOf(schedule(b))).code).toBe("INVALID_TRANSITION");
   });
@@ -364,7 +364,7 @@ describe("database state machine and records", () => {
 
   it("final bookings never move again", async () => {
     const b = await book();
-    await go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE" }, T_BEFORE);
+    await go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE", retainFundsAcknowledged: true }, T_BEFORE);
     // The cancellation CHECK reports first for most of these (the state machine trigger runs after the CHECKs); either way the move is refused.
     for (const to of ["CONFIRMED", "SCHEDULED", "LIVE", "COMPLETED"]) await expectPgError(q(`UPDATE booking SET status = '${to}' WHERE id = $1`, [b.booking.id]), [PG.integrity, PG.check]);
     await expectPgError(q(`UPDATE booking SET status = 'COMPLETED', cancelled_at = NULL, cancellation_effective_at = NULL, cancellation_reason = NULL WHERE id = $1`, [b.booking.id]), PG.integrity);
@@ -384,7 +384,7 @@ describe("cancellation", () => {
   it("splits a running booking: elapsed dates stay committed, future dates are released, history is kept, and released dates can be held again", async () => {
     const b = await live();
     expect(await reservations(b.booking.id)).toEqual([{ state: "COMMITTED", s: "2030-12-20", e: "2030-12-30" }]);
-    const done = await go(b, { target: "CANCELLED", reason: "SYNTHETIC client withdrew", financialHandling: "NO_REFUND_DUE" }, T_MID);
+    const done = await go(b, { target: "CANCELLED", reason: "SYNTHETIC client withdrew", financialHandling: "NO_REFUND_DUE", retainFundsAcknowledged: true }, T_MID);
     expect(done.data.status).toBe("CANCELLED");
     expect(done.data.cancellation).toMatchObject({ financialHandling: "NO_REFUND_DUE", amountPesewas: null, releaseFrom: "2030-12-25", releasedReservations: 1, keptReservations: 1 });
     expect(await reservations(b.booking.id)).toEqual([
@@ -403,12 +403,12 @@ describe("cancellation", () => {
 
   it("before the start everything is released; once the booking has ended nothing is", async () => {
     const early = await scheduled();
-    await go(early, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE" }, T_BEFORE);
+    await go(early, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE", retainFundsAcknowledged: true }, T_BEFORE);
     expect(await reservations(early.booking.id)).toEqual([{ state: "RELEASED", s: "2030-12-20", e: "2030-12-30" }]);
     await holdRange(early.placementId, "2030-12-20", "2030-12-30");
 
     const late = await live();
-    const done = await go(late, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE" }, "2030-12-29T10:00:00Z");
+    const done = await go(late, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE", retainFundsAcknowledged: true }, "2030-12-29T10:00:00Z");
     expect(done.data.cancellation).toMatchObject({ releaseFrom: "2030-12-30", releasedReservations: 0, keptReservations: 1 });
     expect(await reservations(late.booking.id)).toEqual([{ state: "COMMITTED", s: "2030-12-20", e: "2030-12-30" }]);
     expect((await errOf(holdRange(late.placementId, "2030-12-29", "2030-12-30"))).code).toBe("AVAILABILITY_CONFLICT");
@@ -438,6 +438,46 @@ describe("cancellation", () => {
     const audit = (await q(`SELECT metadata FROM audit_event WHERE entity_id = $1 AND action = 'BOOKING_CANCELLED'`, [b.booking.id])).rows[0].metadata;
     expect(audit).toMatchObject({ financialHandling: "REFUND_REQUIRED", amountPesewas: (b.total - 70n).toString(), reasonGiven: true });
     expect(JSON.stringify(audit)).not.toContain("SYNTHETIC");
+  });
+
+  it("NO_REFUND_DUE while verified funds are held needs an explicit acknowledgement, which is audited with the retained net", async () => {
+    const b = await book();
+    await pay(b, 500);
+    const before = await snap(b.booking.id);
+    const e = await errOf(go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE" }, T_BEFORE));
+    expect(e.code).toBe("VALIDATION_ERROR");
+    expect(e.fields).toHaveProperty("retainFundsAcknowledged");
+    expect((await errOf(go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE", retainFundsAcknowledged: false }, T_BEFORE))).code).toBe("VALIDATION_ERROR");
+    expect(await snap(b.booking.id)).toEqual(before);
+    await go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE", retainFundsAcknowledged: true }, T_BEFORE);
+    const audit = (await q(`SELECT metadata FROM audit_event WHERE entity_id = $1 AND action = 'BOOKING_CANCELLED'`, [b.booking.id])).rows[0].metadata;
+    expect(audit).toMatchObject({ retainedNetPesewas: "500", retainAcknowledged: true });
+  });
+
+  it("an unpaid booking cancels with NO_REFUND_DUE without any acknowledgement", async () => {
+    const b = await book();
+    await go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE" }, T_BEFORE);
+    expect(await status(b.booking.id)).toBe("CANCELLED");
+  });
+
+  it("cancellation and a concurrent payment report serialize on the invoice lock: no REPORTED payment is left on a cancelled booking", async () => {
+    for (let i = 0; i < 5; i++) {
+      const b = await book();
+      const v = await ver(b.booking.id);
+      const results = await Promise.allSettled([
+        ops.cancelBooking(db(), ctx(), b.booking.id, { expectedVersion: v, reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE" }, {}, N(T_BEFORE)),
+        billing.recordPayment(db(), ctx(), b.invoice.id, paymentBody(5, { reference: `RACE-CX-${i}` })),
+      ]);
+      expect(results[0].status).toBe("fulfilled");
+      const paid = (await q(`SELECT count(*)::int AS n FROM payment_record WHERE invoice_id = $1`, [b.invoice.id])).rows[0].n as number;
+      if (results[1].status === "fulfilled") {
+        // The report won the lock first. The cancellation then saw it, but an unverified report is not held funds, so the cancel stands and the report predates it.
+        expect(paid).toBe(1);
+      } else {
+        expect((results[1].reason as AdminError).code).toBe("INVALID_TRANSITION");
+        expect(paid).toBe(0);
+      }
+    }
   });
 
   it("a cancelled booking takes no new payment report and its transitions are closed; credit is recorded as a decision only", async () => {

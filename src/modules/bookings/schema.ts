@@ -40,11 +40,12 @@ export const transitionSchema = z.discriminatedUnion("target", [
     reason,
     financialHandling: z.enum(FINANCIAL_CHOICES),
     amountPesewas: amount.nullable().optional(),
+    retainFundsAcknowledged: z.boolean().optional(),
   }),
 ]);
 export type TransitionInput = z.infer<typeof transitionSchema>;
 
-export const cancelSchema = z.strictObject({ expectedVersion: version, reason, financialHandling: z.enum(FINANCIAL_CHOICES), amountPesewas: amount.nullable().optional() });
+export const cancelSchema = z.strictObject({ expectedVersion: version, reason, financialHandling: z.enum(FINANCIAL_CHOICES), amountPesewas: amount.nullable().optional(), retainFundsAcknowledged: z.boolean().optional() });
 
 export const openIncidentSchema = z
   .strictObject({

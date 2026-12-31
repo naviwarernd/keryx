@@ -286,11 +286,14 @@ async function cancelInTx(tx: DbExecutor, ctx: Ctx, b: repo.BookingRow, d: Extra
   if (handling !== "NO_REFUND_DUE" && !hasAmount) fields.amountPesewas = "Enter the refund or credit amount in pesewas";
   if (Object.keys(fields).length) throw invalid(fields);
   const amount = hasAmount ? BigInt(String(d.amountPesewas)) : null;
-  if (amount !== null) {
-    const issued = (await billingRepo.invoicesOfBooking(tx, b.id)).find((i) => i.state === "ISSUED");
-    if (issued) await billingRepo.lockInvoice(tx, issued.id);
-    const net = (await paymentFacts(tx, b.id)).netPesewas;
-    if (amount > net) throw invalid({ amountPesewas: "The amount cannot exceed the verified payments held net of refunds and credits" });
+  // The issued invoice is locked unconditionally (booking lock first, then invoice) so a concurrent recordPayment serializes with this cancellation.
+  const issued = (await billingRepo.invoicesOfBooking(tx, b.id)).find((i) => i.state === "ISSUED");
+  if (issued) await billingRepo.lockInvoice(tx, issued.id);
+  const net = (await paymentFacts(tx, b.id)).netPesewas;
+  if (amount !== null && amount > net) throw invalid({ amountPesewas: "The amount cannot exceed the verified payments held net of refunds and credits" });
+  const retained = handling === "NO_REFUND_DUE" && net > 0n;
+  if (retained && d.retainFundsAcknowledged !== true) {
+    throw invalid({ retainFundsAcknowledged: "Verified payments are still held. Choose a refund or credit, or acknowledge that the customer keeps no refund" });
   }
   // Only dates from tomorrow (Africa/Accra) are released. Today is in progress and stays committed with everything before it.
   const releaseFrom = lastDayToExclusive(accraToday(now));
@@ -312,7 +315,7 @@ async function cancelInTx(tx: DbExecutor, ctx: Ctx, b: repo.BookingRow, d: Extra
     entityType: "booking",
     entityId: b.id,
     action: "BOOKING_CANCELLED",
-    metadata: { from: b.status, financialHandling: handling, ...(amount !== null ? { amountPesewas: amount.toString() } : {}), releaseFrom, released: summary.released, kept: summary.kept, split: summary.split, reasonGiven: true, version: updated.version },
+    metadata: { from: b.status, financialHandling: handling, ...(amount !== null ? { amountPesewas: amount.toString() } : {}), ...(retained ? { retainedNetPesewas: net.toString(), retainAcknowledged: true } : {}), releaseFrom, released: summary.released, kept: summary.kept, split: summary.split, reasonGiven: true, version: updated.version },
     requestId,
   });
   return buildOperations(tx, updated, now);

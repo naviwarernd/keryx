@@ -483,6 +483,12 @@ export default async function BookingDetailPage({ params, searchParams }: { para
               <label htmlFor="cx-reason" className={labelClass}>Reason (required)</label>
               <input id="cx-reason" name="reason" maxLength={500} className={inputClass} />
             </div>
+            <div className="min-w-0 sm:col-span-2">
+              <label htmlFor="cx-retain" className="flex items-start gap-2">
+                <input id="cx-retain" type="checkbox" name="retainFundsAcknowledged" className="mt-1" />
+                <span>No refund is due even though verified payments are held (required when handling is &quot;no refund due&quot; and money is held)</span>
+              </label>
+            </div>
             <div className="sm:col-span-2"><button type="submit" className={secondaryButtonClass}>{TARGET_WORDS.CANCELLED}</button></div>
           </form>
         </section>

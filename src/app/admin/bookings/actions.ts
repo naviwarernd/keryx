@@ -192,6 +192,7 @@ export async function cancelBookingAction(data: FormData): Promise<void> {
         reason: text(data, "reason"),
         financialHandling: text(data, "financialHandling"),
         ...(amount ? { amountPesewas: amount } : {}),
+        ...(data.get("retainFundsAcknowledged") === "on" ? { retainFundsAcknowledged: true } : {}),
       },
       { idempotencyKey: idempotencyKey(data) },
     ),
