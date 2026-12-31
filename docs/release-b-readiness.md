@@ -54,6 +54,9 @@ Date of review: recorded with the Release B foundation work. Source checklist: `
 ## Owner decisions still needed
 Invitation token delivery (B2 is manual: staff copy the one-time link and send it themselves; no email carries tokens, and the owner must decide whether to add a delivery channel), unverified live Google sign-in for advertisers (only seeded test sessions have been exercised), lead-to-organization link and organization suspend (not built in B2), placement and permits, rights agreement, inspections, insurance, quote terms, written acceptance wording (terms version) and tax labels, payment workflow, CMS and hardware, advertiser sign-in method, upload scanning and retention, host share, whether to add `lead.organization_id`, Neon btree_gist confirmation, and approval to lift the production guard.
 
+## B7 portal pages (0.18.0)
+Built and tested with test sessions and the in-memory storage adapter (ADR 0011). **Not verified:** live Google sign-in for advertisers, real Vercel Blob upload and adapter, real malware scanning. Migration 0010 adds `lead.source` and `lead.source_booking_id` for renewal leads. Founder decisions still open: renewal wording and whether staff should see the renewal source in the lead inbox beyond the stored field, plus the B6 items below.
+
 ## Founder steps for B6 (creative storage)
 1. Create a private Vercel Blob store and set `BLOB_STORE_ID`, `BLOB_READ_WRITE_TOKEN` and `BLOB_WEBHOOK_PUBLIC_KEY` in the host environment only. Never commit them.
 2. Ask for the Vercel Blob adapter to be written and verified against the installed `@vercel/blob` typings (private store, client upload token). Until then `CREATIVE_STORAGE_MODE=vercel-blob` answers 503 `STORAGE_DISABLED`; keep the mode `off` in production. **Setting `vercel-blob` before the adapter exists blocks scheduling for every booking:** uploads answer 503 and the B5 gate refuses manual records. Any other unrecognised value also fails closed the same way.

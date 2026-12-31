@@ -177,6 +177,12 @@ Staff manage bookings at `/admin/bookings` and `/admin/bookings/[id]`, and incid
 - The Operations section of the overview shows payments awaiting verification and open incidents. Holds due and approvals expiring are not counted yet.
 - Decisions: `docs/adr/0009`. Screenshots (synthetic fixtures in a disposable database): `docs/screenshots/admin-booking*`, `admin-bookings-*`, `admin-incidents-*`.
 
+### B7 portal pages (0.18.0)
+
+Behind `ENABLE_PILOT_PORTAL`. Invited members see `/portal` (their organization's campaigns with status chips) and `/portal/bookings/[id]` with Overview, Creative, Delivery and Invoice tabs: derived status, blockers in plain language, a timeline of recorded milestones, payment status from verified payments only, creative versions with any rejection reason, and an upload form (JPEG or PNG, ADVERTISER_ADMIN only, disabled with "Uploads are not enabled yet." when storage is off). The Delivery tab is an honest empty state (reports are B9). An ADVERTISER_ADMIN can request a renewal for a LIVE or COMPLETED booking, which creates a lead (migration 0010), never a booking. Users with several organizations pick one, validated server-side. No payment button.
+
+**Not verified:** live Google sign-in, real Vercel Blob upload (no adapter), real malware scanning. Decisions: `docs/adr/0011`. Screenshots (synthetic): `docs/screenshots/portal-*`.
+
 ### B6 creative secure storage (0.17.0)
 
 Behind `ENABLE_PILOT_PORTAL` and `CREATIVE_STORAGE_MODE` (`off` by default; `test` only in development and test; `vercel-blob` for production). Portal members request a short-lived scoped token and upload JPEG or PNG (up to 10 MB) directly to private storage. Completion verifies magic bytes, real dimensions and SHA-256, then quarantines and scans. Nothing is downloadable until VERIFIED, and without a scanner an admin must release an asset with an audited reason. Staff review at `/admin/creatives` (rights, clearance reference, approve or reject). The B5 creative gate now needs an approved, verified creative for every line, and the manual creative record is disabled when storage is on. MP4 and SVG are refused.

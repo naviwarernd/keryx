@@ -315,7 +315,7 @@ export async function createLead(request: Request, deps: LeadDeps = {}): Promise
   }
 }
 
-function toLeadValues(p: LeadPayload, placementArea: string | undefined, at: Date): NewLead {
+export function toLeadValues(p: LeadPayload, placementArea: string | undefined, at: Date): NewLead {
   const base = {
     type: p.type,
     name: p.name,

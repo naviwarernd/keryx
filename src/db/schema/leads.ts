@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   check,
   date,
   index,
@@ -12,19 +13,21 @@ import {
 } from "drizzle-orm/pg-core";
 import { staff } from "./identity";
 import { placement } from "./catalog";
+import { booking } from "./commercial";
 
 import {
   AUTHORITY_CLAIMS,
   BUDGET_RANGES,
   CHANNELS,
   HOST_TYPES,
+  LEAD_SOURCES,
   LEAD_STATES,
   LEAD_TYPES,
   PRODUCT_INTERESTS,
 } from "../../modules/leads/constants";
 
 // Re-exported so existing imports keep working. The values live in a client-safe module.
-export { AUTHORITY_CLAIMS, BUDGET_RANGES, CHANNELS, HOST_TYPES, LEAD_STATES, LEAD_TYPES, PRODUCT_INTERESTS };
+export { AUTHORITY_CLAIMS, BUDGET_RANGES, CHANNELS, HOST_TYPES, LEAD_SOURCES, LEAD_STATES, LEAD_TYPES, PRODUCT_INTERESTS };
 
 const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 
@@ -56,6 +59,9 @@ export const lead = pgTable(
     venueCategory: text("venue_category"),
     equipmentHoursDescription: text("equipment_hours_description"),
     authorityClaim: text("authority_claim", { enum: AUTHORITY_CLAIMS }),
+    // B7: how an authenticated member created the lead and the booking it renews. Null for public form leads. Immutable (trigger).
+    source: text("source", { enum: LEAD_SOURCES }),
+    sourceBookingId: uuid("source_booking_id").references((): AnyPgColumn => booking.id, { onDelete: "restrict" }),
     utmSource: text("utm_source"),
     utmMedium: text("utm_medium"),
     utmCampaign: text("utm_campaign"),
@@ -74,6 +80,8 @@ export const lead = pgTable(
     index("lead_normalized_email_idx").on(t.normalizedEmail),
     index("lead_assigned_staff_idx").on(t.assignedStaffId),
     index("lead_placement_idx").on(t.placementId),
+    index("lead_source_booking_idx").on(t.sourceBookingId).where(sql`${t.sourceBookingId} is not null`),
+    check("lead_source_check", sql`(${t.source} is null) = (${t.sourceBookingId} is null) and (${t.source} is null or ${t.source} = 'portal_renewal')`),
     check("lead_type_check", sql`${t.type} in (${inList(LEAD_TYPES)})`),
     check("lead_state_check", sql`${t.state} in (${inList(LEAD_STATES)})`),
     check("lead_channel_check", sql`${t.channelPreference} is null or ${t.channelPreference} in (${inList(CHANNELS)})`),

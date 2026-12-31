@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.18.0] - 2026-12-31
+
+Release B, task B7 (portal pages). Behind `ENABLE_PILOT_PORTAL`. Live Google sign-in, real Vercel Blob upload and real malware scanning were not exercised.
+
+### Added
+- `src/modules/portal/`: organization-scoped read models with an explicit DTO allowlist, derived status labels, plain-language blockers and a timeline from real timestamps.
+- API: `GET /api/v1/portal/bookings`, `GET /api/v1/portal/bookings/:id` and `POST /api/v1/portal/bookings/:id/renewal` (ADVERTISER_ADMIN, LIVE or COMPLETED, idempotent, rate limited).
+- Pages `/portal` and `/portal/bookings/[id]` with Overview, Creative, Delivery and Invoice tabs, organization chooser for multi-membership users, upload component and renewal form.
+- Migration `0010_release_b_portal_renewal`: `lead.source` and `lead.source_booking_id`.
+- Playwright coverage, axe, keyboard, overflow checks and synthetic screenshots `docs/screenshots/portal-*`. `docs/adr/0011`.
+
+### Changed
+- The admin creative review reason label states that the advertiser sees a rejection reason.
+
 ## [0.17.1] - 2026-12-31
 
 Review fixes for B6 (creative secure storage).
