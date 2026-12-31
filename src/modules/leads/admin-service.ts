@@ -18,6 +18,7 @@ import {
   type LeadFilters,
   type LeadListQuery,
 } from "./query";
+import { renewalLinkOfLead } from "@/modules/renewals/service";
 import { checkTransition, type LeadState } from "./transitions";
 
 type Ctx = Pick<StaffContext, "userId">;
@@ -158,7 +159,8 @@ export async function getLead(db: Database, ctx: Ctx, id: string) {
     .from(outbox)
     .where(eq(outbox.resourceId, id))
     .orderBy(desc(outbox.createdAt));
-  return { lead: row, notes, timeline, notifications };
+  const renewal = row.source === "portal_renewal" ? await renewalLinkOfLead(db, id) : null;
+  return { lead: row, notes, timeline, notifications, renewal };
 }
 
 export async function updateLead(db: Database, ctx: Ctx, id: string, input: unknown, requestId?: string) {

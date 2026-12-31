@@ -1,4 +1,5 @@
 import "server-only";
+import type { z } from "zod";
 import type { Database, DbExecutor } from "@/db/client";
 import { AdminError } from "@/modules/admin/errors";
 import { assertActiveAdmin } from "@/modules/admin/authz";
@@ -255,6 +256,42 @@ export async function getQuote(db: Database, ctx: Ctx, id: string, deps: QuoteDe
 
 // ---------------------------------------------------------------- create and edit
 
+type CreateQuoteData = z.infer<typeof createQuoteSchema>;
+
+/**
+ * Inserts a DRAFT quote and its lines inside the caller's transaction and writes the QUOTE_CREATED audit event. The caller has already authorized
+ * the staff user. `auditExtra` adds PII-free ids (for example the previous booking of a renewal). Collisions of the random reference raise 23505.
+ */
+export async function createQuoteInTx(tx: DbExecutor, ctx: Ctx, d: CreateQuoteData, now: Date, requestId?: string, auditExtra: Record<string, string | boolean> = {}): Promise<string> {
+  const org = await repo.findOrganization(tx, d.organizationId);
+  if (!org || org.lifecycle !== "ACTIVE") throw invalid({ organizationId: "Choose an existing active organization" });
+  if (d.leadId && !(await repo.leadExists(tx, d.leadId))) throw invalid({ leadId: "Lead not found" });
+  const built = await buildLines(tx, d.lines ?? [], now);
+  const conditional = isQuoteConditional(built.map((b) => ({ placementId: b.row.placementId ?? null, eligible: !b.conditional })));
+  const totals = totalsOf(built);
+  const created = await repo.insertQuote(tx, {
+    organizationId: d.organizationId,
+    leadId: d.leadId ?? null,
+    reference: generateQuoteReference(),
+    validUntil: d.validUntil ? new Date(d.validUntil) : null,
+    holdDurationHours: d.holdDurationHours ?? DEFAULT_HOLD_HOURS,
+    conditional,
+    ...totalsRow(totals),
+    createdBy: ctx.userId,
+  });
+  await repo.insertLines(tx, built.map((b) => ({ ...b.row, quoteId: created.id })));
+  await recordAuditEvent(tx, {
+    actorType: "USER",
+    actorId: ctx.userId,
+    entityType: "quote",
+    entityId: created.id,
+    action: "QUOTE_CREATED",
+    metadata: { organizationId: d.organizationId, ...(d.leadId ? { leadId: d.leadId } : {}), lines: built.length, conditional, totalPesewas: Number(totals.totalPesewas), revision: 1, ...auditExtra },
+    requestId,
+  });
+  return created.id;
+}
+
 export async function createQuote(db: Database, ctx: Ctx, input: unknown, requestId?: string, deps: QuoteDeps = {}): Promise<QuoteDetail> {
   const parsed = createQuoteSchema.safeParse(input);
   await assertActiveAdmin(db, ctx);
@@ -265,33 +302,7 @@ export async function createQuote(db: Database, ctx: Ctx, input: unknown, reques
     try {
       const id = await db.transaction(async (tx) => {
         await assertActiveAdmin(tx, ctx);
-        const org = await repo.findOrganization(tx, d.organizationId);
-        if (!org || org.lifecycle !== "ACTIVE") throw invalid({ organizationId: "Choose an existing active organization" });
-        if (d.leadId && !(await repo.leadExists(tx, d.leadId))) throw invalid({ leadId: "Lead not found" });
-        const built = await buildLines(tx, d.lines ?? [], now);
-        const conditional = isQuoteConditional(built.map((b) => ({ placementId: b.row.placementId ?? null, eligible: !b.conditional })));
-        const totals = totalsOf(built);
-        const created = await repo.insertQuote(tx, {
-          organizationId: d.organizationId,
-          leadId: d.leadId ?? null,
-          reference: generateQuoteReference(),
-          validUntil: d.validUntil ? new Date(d.validUntil) : null,
-          holdDurationHours: d.holdDurationHours ?? DEFAULT_HOLD_HOURS,
-          conditional,
-          ...totalsRow(totals),
-          createdBy: ctx.userId,
-        });
-        await repo.insertLines(tx, built.map((b) => ({ ...b.row, quoteId: created.id })));
-        await recordAuditEvent(tx, {
-          actorType: "USER",
-          actorId: ctx.userId,
-          entityType: "quote",
-          entityId: created.id,
-          action: "QUOTE_CREATED",
-          metadata: { organizationId: d.organizationId, ...(d.leadId ? { leadId: d.leadId } : {}), lines: built.length, conditional, totalPesewas: Number(totals.totalPesewas), revision: 1 },
-          requestId,
-        });
-        return created.id;
+        return createQuoteInTx(tx, ctx, d, now, requestId);
       });
       return await quoteDetail(db, id);
     } catch (error) {

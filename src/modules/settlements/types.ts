@@ -147,3 +147,83 @@ export type CalculatorResult = {
   exclusions: Exclusion[];
   includedPaymentIds: string[];
 };
+
+// ---------------------------------------------------------------- service views
+
+export type ReportReconciliation = {
+  bookingId: string;
+  bookingReference: string;
+  /** MODULE: a published B9 report covers the contract. EXCEPTION: an admin recorded the audited exception. NONE: neither. Read-only, never used in money arithmetic. */
+  source: "MODULE" | "EXCEPTION" | "NONE";
+  message: string;
+  recordedAt: string | null;
+};
+
+/** The stored `settlement.snapshot`: the full calculation, the inputs that identify it and the read-only report reconciliation. */
+export type SettlementSnapshot = {
+  calculation: CalculatorResult;
+  site: { id: string; internalName: string; publicTitle: string };
+  agreement: AgreementInput | null;
+  reports: ReportReconciliation[];
+  computedAt: string;
+  revisionReason?: string;
+};
+
+export type AgreementDto = AgreementInput & { siteId: string; createdBy: string; createdAt: string };
+
+export type SettlementDto = {
+  id: string;
+  siteId: string;
+  siteName: string | null;
+  periodStart: string;
+  periodEnd: string;
+  revision: number;
+  supersedesId: string | null;
+  status: SettlementStatus;
+  shareBps: number;
+  attributableReceiptsPesewas: string;
+  amountDuePesewas: string;
+  allocationMethod: string;
+  hostAgreementId: string | null;
+  inputHash: string | null;
+  calculatorVersion: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  paidAt: string | null;
+  createdAt: string;
+  version: number;
+};
+
+export type PayoutDto = {
+  id: string;
+  method: PayoutMethod;
+  /** Masked: last 4 characters only. The full reference stays in the database. */
+  externalReferenceMasked: string;
+  paidOn: string;
+  amountPesewas: string;
+  partialReason: string | null;
+  recordedBy: string;
+  createdAt: string;
+};
+
+export type SettlementDetail = {
+  settlement: SettlementDto;
+  snapshot: SettlementSnapshot | null;
+  agreement: AgreementDto | null;
+  payout: PayoutDto | null;
+  /** DRAFT only: the result of recomputing now. `stale` is true when current inputs differ from the stored draft, so it must be recomputed before approval. */
+  live: { inputHash: string; status: "OK" | "BLOCKED"; blockers: Blocker[]; stale: boolean } | null;
+  revisions: Array<{ id: string; revision: number; status: SettlementStatus; amountDuePesewas: string }>;
+  timeline: Array<{ id: string; action: string; actorId: string | null; metadata: unknown; occurredAt: string }>;
+};
+
+export type StatementPreview = {
+  site: { id: string; internalName: string; publicTitle: string };
+  period: string;
+  existing: Array<{ id: string; revision: number; status: SettlementStatus }>;
+  calculation: CalculatorResult;
+  agreement: AgreementInput | null;
+  reports: ReportReconciliation[];
+};
+
+export type CreateSettlementResult = { created: boolean; settlement: SettlementDto | null; preview: StatementPreview };

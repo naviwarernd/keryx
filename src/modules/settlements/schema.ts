@@ -47,3 +47,15 @@ export const recordPayoutSchema = z
     }),
     partialReason: z.string().trim().max(500).nullable().optional(),
   });
+
+import { SETTLEMENT_STATUSES } from "@/db/schema/delivery";
+
+export const listSettlementsSchema = z.strictObject({
+  siteId: z.uuid().optional(),
+  period: monthSchema.optional(),
+  status: z.enum(SETTLEMENT_STATUSES).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+
+export const previewSettlementSchema = z.strictObject({ siteId: z.uuid(), period: monthSchema });
+export const downloadFormatSchema = z.enum(["html", "csv"]);
