@@ -10,6 +10,9 @@ import { z } from "zod";
 export const APP_ENVS = ["development", "preview", "production", "test"] as const;
 export type AppEnv = (typeof APP_ENVS)[number];
 
+export const CREATIVE_STORAGE_MODES = ["off", "test", "vercel-blob"] as const;
+export type CreativeStorageMode = (typeof CREATIVE_STORAGE_MODES)[number];
+
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 const optionalString = z.preprocess(emptyToUndefined, z.string().min(1).optional());
 const optionalUrl = z.preprocess(emptyToUndefined, z.url().optional());
@@ -46,6 +49,14 @@ const envSchema = z
     BLOB_STORE_ID: optionalString,
     BLOB_READ_WRITE_TOKEN: optionalString,
     BLOB_WEBHOOK_PUBLIC_KEY: optionalString,
+    // B6 creative storage. off (default) disables upload and download; test is the in-memory adapter (development/test only).
+    CREATIVE_STORAGE_MODE: z.preprocess(emptyToUndefined, z.enum(CREATIVE_STORAGE_MODES).default("off")),
+    // Refused while no reliable MP4 inspection path exists (ADR 0010). Any true value fails validation.
+    CREATIVE_ALLOW_MP4: flag,
+    // Failed and quarantined uploads become purgeable after this many days. Proposal range 7 to 30; awaiting founder approval (ADR 0010).
+    CREATIVE_QUARANTINE_RETENTION_DAYS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(365).default(14)),
+    // Lifetime of a scoped direct-upload token in seconds.
+    CREATIVE_UPLOAD_TOKEN_TTL_SECONDS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(60).max(900).default(600)),
   })
   .superRefine((env, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -76,6 +87,18 @@ const envSchema = z
         (env.NEXT_PUBLIC_TURNSTILE_SITE_KEY && TURNSTILE_TEST_KEY.test(env.NEXT_PUBLIC_TURNSTILE_SITE_KEY))
       ) {
         fail("TURNSTILE_SECRET_KEY", "Turnstile test keys are not allowed in production");
+      }
+    }
+
+    if (env.CREATIVE_ALLOW_MP4) {
+      fail("CREATIVE_ALLOW_MP4", "MP4 is refused: no reliable inspection path exists (ADR 0010); keep false");
+    }
+    if (env.CREATIVE_STORAGE_MODE === "test" && (production || env.APP_ENV === "preview")) {
+      fail("CREATIVE_STORAGE_MODE", "the test storage adapter is allowed only when APP_ENV is development or test");
+    }
+    if (env.CREATIVE_STORAGE_MODE === "vercel-blob") {
+      for (const name of ["BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN", "BLOB_WEBHOOK_PUBLIC_KEY"] as const) {
+        if (!env[name]) fail(name, "required when CREATIVE_STORAGE_MODE=vercel-blob");
       }
     }
 
@@ -161,4 +184,15 @@ export function isPilotPortalEnabled(source: Record<string, string | undefined> 
   if (flag.parse(source.ENABLE_PILOT_PORTAL) !== true) return false;
   const appEnv = source.APP_ENV === undefined || source.APP_ENV === "" ? "development" : source.APP_ENV;
   return appEnv === "development" || appEnv === "test" || appEnv === "preview";
+}
+
+/**
+ * Creative storage mode with a fail-closed read: anything other than the literal "test" or "vercel-blob" is off.
+ * "test" is also off unless APP_ENV is development or test, so it can never act in production or preview.
+ */
+export function getCreativeStorageMode(source: Record<string, string | undefined> = process.env): CreativeStorageMode {
+  const appEnv = source.APP_ENV === undefined || source.APP_ENV === "" ? "development" : source.APP_ENV;
+  if (source.CREATIVE_STORAGE_MODE === "vercel-blob") return "vercel-blob";
+  if (source.CREATIVE_STORAGE_MODE === "test" && (appEnv === "development" || appEnv === "test")) return "test";
+  return "off";
 }

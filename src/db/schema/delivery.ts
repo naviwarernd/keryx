@@ -26,6 +26,7 @@ import { organization } from "./tenancy";
 export const FILE_CATEGORIES = ["CREATIVE", "EVIDENCE", "INVOICE", "REPORT", "CONTRACT", "OTHER"] as const;
 export const FILE_ACCESS = ["PRIVATE", "PUBLIC"] as const;
 export const FILE_STATUSES = ["UPLOADING", "QUARANTINED", "VERIFIED", "REJECTED"] as const;
+export const SCAN_STATUSES = ["NOT_SCANNED", "CLEAN", "INFECTED", "ERROR"] as const;
 export const CREATIVE_STATUSES = ["UPLOADED", "QUARANTINED", "IN_REVIEW", "APPROVED", "REJECTED", "SUPERSEDED"] as const;
 export const DELIVERY_OUTCOMES = ["COMPLETED", "PARTIAL", "FAILED", "SKIPPED"] as const;
 export const EVIDENCE_KINDS = ["WALL_POSTED", "WALL_INSPECTION", "WALL_REMOVED", "SCREEN_REPORT"] as const;
@@ -57,6 +58,15 @@ export const fileAsset = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "restrict" }),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    // B6 malware scan gate. NOT_SCANNED blocks VERIFIED unless an admin override with a reason is recorded (ADR 0010).
+    scanStatus: text("scan_status", { enum: SCAN_STATUSES }).notNull().default("NOT_SCANNED"),
+    scannedAt: timestamp("scanned_at", { withTimezone: true }),
+    scanEngine: text("scan_engine"),
+    scanOverrideBy: text("scan_override_by").references(() => staff.userId, { onDelete: "restrict" }),
+    scanOverrideAt: timestamp("scan_override_at", { withTimezone: true }),
+    scanOverrideReason: text("scan_override_reason"),
+    // Failed or quarantined uploads become purgeable at this time (configured retention, awaiting founder approval).
+    retentionUntil: timestamp("retention_until", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -69,6 +79,11 @@ export const fileAsset = pgTable(
     check("file_asset_key_check", sql`char_length(${t.storageKey}) > 0 and char_length(btrim(${t.mime})) > 0`),
     check("file_asset_sha256_check", sql`${t.sha256} is null or ${t.sha256} ~ '${sql.raw(SHA256)}'`),
     check("file_asset_verified_check", sql`${t.status} <> 'VERIFIED' or (${t.verifiedAt} is not null and ${t.sha256} is not null)`),
+    check("file_asset_scan_status_check", sql`${t.scanStatus} in (${inList(SCAN_STATUSES)})`),
+    check("file_asset_scan_override_check", sql`(${t.scanOverrideAt} is null and ${t.scanOverrideBy} is null and ${t.scanOverrideReason} is null) or (${t.scanOverrideAt} is not null and ${t.scanOverrideBy} is not null and ${t.scanOverrideReason} is not null and char_length(btrim(${t.scanOverrideReason})) > 0)`),
+    // No creative bytes are VERIFIED without a clean scan or an audited override.
+    check("file_asset_scan_gate_check", sql`${t.category} <> 'CREATIVE' or ${t.status} <> 'VERIFIED' or ${t.scanStatus} = 'CLEAN' or ${t.scanOverrideAt} is not null`),
+    index("file_asset_retention_idx").on(t.retentionUntil).where(sql`${t.retentionUntil} is not null`),
   ],
 );
 
@@ -100,6 +115,10 @@ export const creativeVersion = pgTable(
     rightsAckAt: timestamp("rights_ack_at", { withTimezone: true }),
     // Private: regulatory clearance reference where one applies.
     regulatoryClearanceRef: text("regulatory_clearance_ref"),
+    // Version of the rights acknowledgement text the advertiser accepted at upload.
+    rightsAckTextVersion: text("rights_ack_text_version"),
+    // Creative validity end (retention arithmetic); the bytes are purged only after this and the retention period.
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     version: integer("version").notNull().default(1),

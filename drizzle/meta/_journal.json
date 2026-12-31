@@ -57,6 +57,13 @@
       "when": 1798714673354,
       "tag": "0007_release_b_booking_ops",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798744453733,
+      "tag": "0008_release_b_creative_storage",
+      "breakpoints": true
     }
   ]
 }

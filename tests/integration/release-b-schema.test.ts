@@ -258,8 +258,23 @@ describe("file_asset and creative_version", () => {
     await expectPgError(insertFileAsset(database.pool, userId, { size_bytes: 0 }), PG.check, "file_asset_size_check");
     await expectPgError(insertFileAsset(database.pool, userId, { sha256: "XYZ" }), PG.check, "file_asset_sha256_check");
     await expectPgError(insertFileAsset(database.pool, userId, { access: "SHARED" }), PG.check, "file_asset_access_check");
-    await expectPgError(insertFileAsset(database.pool, userId, { status: "VERIFIED" }), PG.check, "file_asset_verified_check");
-    await insertFileAsset(database.pool, userId, { status: "VERIFIED", verified_at: new Date().toISOString(), sha256: SHA, organization_id: await insertOrganization(database.pool) });
+    await expectPgError(insertFileAsset(database.pool, userId, { status: "VERIFIED", scan_status: "CLEAN" }), PG.check, "file_asset_verified_check");
+    const verified = { status: "VERIFIED", verified_at: new Date().toISOString(), sha256: SHA, organization_id: await insertOrganization(database.pool) };
+    // B6 scan gate: a VERIFIED creative needs a CLEAN scan or an audited override with a reason.
+    await expectPgError(insertFileAsset(database.pool, userId, verified), PG.check, "file_asset_scan_gate_check");
+    await expectPgError(insertFileAsset(database.pool, userId, { ...verified, scan_status: "INFECTED" }), PG.check, "file_asset_scan_gate_check");
+    await expectPgError(insertFileAsset(database.pool, userId, { scan_status: "MAYBE" }), PG.check, "file_asset_scan_status_check");
+    await insertFileAsset(database.pool, userId, { ...verified, scan_status: "CLEAN", scanned_at: new Date().toISOString(), scan_engine: "test-eicar" });
+  });
+
+  it("a scan override needs staff, a time and a non-blank reason together", async () => {
+    const userId = await insertUser(database.pool);
+    const b = await insertBookingFixture(database.pool);
+    const now = new Date().toISOString();
+    const verified = { status: "VERIFIED", verified_at: now, sha256: SHA };
+    await expectPgError(insertFileAsset(database.pool, userId, { scan_override_at: now }), PG.check, "file_asset_scan_override_check");
+    await expectPgError(insertFileAsset(database.pool, userId, { scan_override_at: now, scan_override_by: b.staffId, scan_override_reason: "   " }), PG.check, "file_asset_scan_override_check");
+    await insertFileAsset(database.pool, userId, { ...verified, scan_override_at: now, scan_override_by: b.staffId, scan_override_reason: "Founder-approved manual review, synthetic" });
   });
 
   it("version_no is unique per scope (booking, or booking line) and a line must belong to the booking", async () => {
