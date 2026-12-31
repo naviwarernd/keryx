@@ -1,6 +1,6 @@
 # Release B security QA
 
-Status: started in B11 FEAT-002 (known-gap triage). Later B11 work extends this file with the authorization matrix, the tenant-isolation sweep, the file-security regression suite and the log and audit PII scan. Sections that are not written yet are listed under "Still to come" and nothing here claims they were verified.
+Status: B11. Section 1 and 2 are the known-gap triage and the maker-checker settings. Sections 3 to 12 describe the automated security suites, what each proves, how to run it and what it does NOT prove. Real run results (counts, dates, versions) are in `docs/release-b-verification.md`, not here.
 
 Everything here is tested with synthetic fixtures and test adapters. Nothing in Release B is enabled in production (`ENABLE_PILOT_PORTAL` fails validation when `APP_ENV=production`).
 
@@ -59,6 +59,107 @@ Source: `CHANGELOG.md` ("Known gaps" and "Known limits" sections) and ADRs 0004 
 
 Both are read only for the literal string `true`. Turning either on with a single active ADMIN makes the guarded step impossible for that admin, so enable them only once a second ADMIN exists. Rejecting a payment is not restricted by the flag.
 
-## 3. Still to come in B11
+## 3. How the Release B surface is enumerated
 
-These sections are not written yet and nothing above verifies them: the authorization matrix over every Release B route and action, the tenant-isolation sweep, the file-security regression suite, CSV and HTML escaping across downloads, the log and audit PII scan, rate limit and CSRF coverage, the client-bundle leak test extended to Release B chunks, the dependency audit and secret scan results, and the concurrency and stability results. Real results go in `docs/release-b-verification.md`.
+`tests/helpers/route-enumerator.ts` walks `src/app` and lists every route handler method, page and server action file under `api/v1/admin`, `api/v1/portal`, `api/cron`, `(portal)` and `admin`, minus an explicit Release A allowlist (leads, outbox, settings, sites, locations, catalog placement publishing, the Release A cron). A route under those roots is therefore Release B by default.
+
+`tests/helpers/release-b-registry.ts` has one line per route method, page and action with its family (`admin`, `portal`, `portal-session`, `portal-upload`, `admin-upload`, `cron`, `page`, `action`).
+
+`tests/unit/release-b-route-coverage.test.ts` fails when the enumeration and the registry differ: a new route without an entry fails, and so does an entry whose route was deleted. The same registry drives every matrix below, so adding a registry entry means the route is exercised for every principal with the flag on and off.
+
+Demonstration (done once for FEAT-003 and reverted): adding `src/app/api/v1/admin/zz-probe/route.ts` made the coverage test fail with `Release B routes without an entry in tests/helpers/release-b-registry.ts: GET api/v1/admin/zz-probe`.
+
+## 4. Authorization matrix
+
+Principals (all synthetic users with database sessions, built in `tests/integration/helpers/world.ts`):
+
+| Principal | Meaning |
+|---|---|
+| anonymous | no session cookie |
+| unverified | signed in, email not verified |
+| plain | signed in and verified, not staff, not a member |
+| staff | active ADMIN with a verified email |
+| inactiveStaff | staff row with `active = false` |
+| adminA | ADVERTISER_ADMIN of organization A |
+| viewerA | ADVERTISER_VIEWER of organization A |
+| adminB | ADVERTISER_ADMIN of organization B (another organization) |
+| revokedA | membership of A with status REVOKED |
+
+Expected outcomes, asserted by `tests/integration/authz-matrix.test.ts` for every registry route handler (flag on):
+
+| Family | anonymous | unverified | plain, inactiveStaff, members (any), revoked | staff | Notes |
+|---|---|---|---|---|---|
+| admin | 401 UNAUTHENTICATED | 403 FORBIDDEN | 403 FORBIDDEN | reaches the handler (no 401, no 403, no 5xx) | Denial body is `{error:{code}}` only. Nothing written. |
+| portal (booking, asset, report routes) | 401 | 403 | plain, staff, inactiveStaff, revokedA, adminB: **404 identical to a nonexistent record** (same status, code and message) | not a member: 404 | adminA reaches own records (200 for the booking and list reads). viewerA: reads 200, every write 403. |
+| portal list (`GET /portal/bookings`) | 401 | 403 | adminB gets 200 with only organization B data | not a member: 404 | Organization A ids, names and sentinel are never in any response to another principal. |
+| portal-session (invitation accept) | 401 | 403 | any verified signed-in user reaches the handler | same | A bad token is a 4xx, never 401/403/5xx from the guard. |
+| cron | 401 without or with a wrong bearer (wrong value, wrong length, no `Bearer ` prefix) | | | | 200 with the secret, `no-store`, body carries counts only. 404 without `CRON_SECRET` is covered by `reservations-cron-unset.test.ts` and `creatives-routes.test.ts`. |
+| admin-upload, portal-upload (test adapter) | 401 without a scoped token for every principal | | | | A session is never authority for these routes. |
+
+Flag off (`ENABLE_PILOT_PORTAL` unset, `false`, `TRUE`, `1`, or `true` with `APP_ENV=production`): every Release B route handler is **404 with `private, no-store`** for anonymous, staff, adminA and viewerA, with the `NOT_FOUND` envelope (cron: plain 404), and **every table row count is unchanged** (`snapshotAll` counts all tables in the public schema before and after).
+
+Server actions (`tests/integration/authz-actions-matrix.test.ts`): every Release B action in the registry is called directly with a form whose id fields are a well formed nonexistent UUID. Flag off: `notFound` for every principal (before any session or database read), zero side effects. Flag on: anonymous gets the `/login` redirect, every other non-staff principal and inactive staff get `notFound`, staff never crashes, and denied calls write nothing.
+
+Pages: Next cannot render a page in vitest, so `tests/unit/release-b-page-guards.test.ts` checks on source that in every Release B page the flag guard comes before the first await or read. `tests/e2e/flag-off-matrix.spec.ts` requests every enumerated page and route handler against the flag-off build (port 3100): handlers are 404 with `no-store`, portal pages are 404, admin pages end at 404 or `/login` with no Release B heading.
+
+Not proven here: server action CSRF. Next.js compares the `Origin` and `Host` headers of action requests itself, which cannot be exercised by calling the function. The Playwright journey (FEAT-004) uses real form posts.
+
+## 5. CSRF and origin on every mutating route
+
+The matrix repeats every mutating admin and portal handler with an otherwise authorised caller (staff or adminA, own ids) and a foreign origin, no `Origin` header and a lookalike host. Each must answer `403 ORIGIN_NOT_ALLOWED` and write nothing. The test adapter upload routes are token routes and have no cookie to forge. Better Auth keeps its own origin check on (`disableOriginCheck: false`, `disableCSRFCheck: false`); see section 9 for the one behaviour found.
+
+## 6. Tenant isolation sweep and DTO allowlist drift
+
+`tests/integration/tenant-isolation-sweep.test.ts` builds two organizations with a full booking each (invoice, verified payment, refund, approved creative with a verified asset, published report) and writes a sentinel (`SENTINEL-INT-<TABLE>.<COLUMN>-<hash>`) into **every internal free-text column** of every source table (list in `tests/helpers/portal-column-review.ts`, 32 columns, of which at least 22 hold a value in the fixtures). It then runs every portal read model for a member of A: organizations, bookings, booking detail, published reports, report downloads (CSV and HTML), and asserts no sentinel, no organization B identifier, DTO keys equal to the allowlists in `src/modules/portal/types.ts`, and none of `FORBIDDEN_PORTAL_KEYS` at any depth. B's booking, report and asset ids must give exactly the same not-found as random ids in every read and write service (token request, completion, renewal, asset read, both report calls). A forged claim (A's user with B's organization) and a staff user without membership are refused. Refused writes change no row. A user who belongs to both organizations sees each only when it is selected.
+
+`tests/integration/dto-allowlist-drift.test.ts` compares the reviewed column table with the migrated database for 15 source tables. Adding, renaming or dropping a column without updating the table fails the test with the table and column name. A column reviewed as `portal` must also get a DTO field and an allowlist entry in the same change.
+
+Limit: the sweep proves what the read models return for the fixtures it builds. A new portal query that selects a column outside the reviewed table is caught only by the drift test, and a new query that forgets the organization filter only if the isolation test reaches it.
+
+## 7. File security regression
+
+`tests/integration/file-security-regression.test.ts` runs through the real routes and the test storage adapter: SVG, HTML, PDF and executable bytes with a PNG or JPEG label; PNG declared JPEG and JPEG declared PNG; a PNG with a script after IEND; truncated PNG and JPEG; declared SVG, HTML, MP4, PDF, GIF, WebP, empty and path-like types; zero, negative, fractional, oversize and non-numeric sizes; a size that differs from the declared size; a body larger than the limit. Every hostile file ends REJECTED with no `creative_version`, no download for the owner or staff, and the object deleted from the store. Forged keys (traversal, absolute, empty, another asset's), a missing, garbled, flipped or another asset's token write nothing. An expired token is refused (clock moved 16 minutes). A reused token cannot overwrite the object before or after completion (409) and a second completion is refused. Quarantined, uploading and rejected assets are never downloadable by the owner or staff, and the database itself refuses a VERIFIED asset without a clean scan. A verified download always has the verified type, `nosniff`, `attachment` (inline only on `?inline=1` for JPEG and PNG), a sandboxing CSP, `private, no-store` and a generated file name, whatever query parameters are sent.
+
+## 8. Output escaping
+
+`tests/integration/output-escaping.test.ts` renders every generated download (delivery report CSV and HTML, host statement CSV and HTML) with ten hostile values (formula starters `=`, `+`, `-`, `@`, tab; script and image tags; an `onload` svg; a table break-out; SQL text) in booking reference, notes, site name, agreement terms and the masked payment reference. CSV cells are parsed back with an independent parser and none may start with a formula character. HTML must contain no live hostile tag. Mutation check done once: replacing `escapeHtml` with an identity function made 14 of 23 tests fail. Settlement downloads are fetched through the route (headers `attachment`, `nosniff`, `no-store`).
+
+## 9. Findings from the B11 security suites
+
+| # | Finding | Severity | Status |
+|---|---|---|---|
+| F1 | With `ENABLE_PILOT_PORTAL=true` and no `RATE_LIMIT_HMAC_SECRET`, `checkAdminRateLimit` silently skips counting, so every portal and admin write limit was off. Possible on a deployed preview | Medium (fail-open) | **Fixed**: env validation now requires the secret when the flag is on in `preview`, and it must differ from `BETTER_AUTH_SECRET`. Development and test keep skipping by design. |
+| F2 | The two test-adapter upload routes (`PUT .../test-upload`) had no error handler: a database error escaped to the framework instead of the standard envelope | Low (routes exist only with `CREATIVE_STORAGE_MODE=test`, which env validation refuses in preview and production) | **Fixed**: generic 500 envelope and a log line with the error name only. |
+| F3 | Better Auth accepts `POST /api/auth/sign-in/social` with a foreign `Origin` when the request carries no cookie. With a session cookie, a foreign or missing origin is refused, and a foreign `callbackURL` is refused | Low (login CSRF only starts a Google flow, grants nothing) | Documented, not changed (provider default). |
+| F4 | Server action CSRF cannot be tested by calling the action | Low | Documented under section 4. |
+
+The remaining checks in sections 4 to 8 found no product defect: the failures seen while writing them were mistakes in the tests themselves (fixture values, a rate limit hit by the test) and were fixed in the tests. No other vulnerability or fail-open case was found. That is a statement about these tests, not a proof of absence.
+
+## 10. Rate limits
+
+`tests/integration/rate-limits-release-b.test.ts` (time frozen inside a window): for each limiter exactly `max` requests pass, the next is `429` with `Retry-After`, `private, no-store`, the standard envelope and no side effects except the counter, and another principal still gets through. Covered: admin mutations (120 per minute), admin exports and downloads (10 per minute), portal creative writes (20 per minute), portal creative reads (120), portal booking reads (120), portal renewals (5 per 15 minutes) and invitation acceptance (10 per 15 minutes). The window resets after it passes. The counter stores an HMAC, never the user id. The fail-open without a secret (F1) is asserted together with the env rule.
+
+## 11. Idempotency, error shape, cookies
+
+`tests/integration/idempotency-replays.test.ts`: replays for schedule, report exception, cancel, settlement create, approve and payout return the first body with `Idempotent-Replay: true` and write nothing; a changed body under the same key is `IDEMPOTENCY_CONFLICT`; a second payout is refused. A structural test lists every Release B route that reads `Idempotency-Key` (12) and requires a named replay test for each; quote hold, release and confirm, transition, creative approval and renewal are covered in their own existing files. Routes without a key (payment reports) are protected by a unique normalized reference.
+
+`tests/integration/error-shape.test.ts`: all application tables except the guard tables are renamed so the database raises real errors, then every Release B route is called: responses must be the documented envelope (`code`, `message`, `fields` only, plus `requestId`), never SQL, relation names, file paths, stack frames, connection strings or the `CRON_SECRET` value, always `no-store`, and the captured logs hold only event names and error names. Eleven hostile body shapes (invalid JSON, empty, array, null, bare string, 500-deep nesting, `__proto__`, wrong types, 2.2 MB, control characters, wrong content type) must give a 4xx on every mutating route and write nothing (the two no-input maintenance commands accept an empty body by design). A malformed id gives the same 404 as an unknown id.
+
+`tests/integration/session-cookie-flags.test.ts`: with an https base URL (production and preview) every cookie Better Auth sets is `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, has the `__Secure-` prefix and no `Domain`; plain http development has no `Secure`; production refuses an http base URL; sessions last 7 days; the test session helper refuses to run outside `APP_ENV=test`.
+
+## 12. Logs, audit, client bundles, concurrency, dependency scan
+
+`tests/integration/log-audit-pii-journey.test.ts` runs a journey through the real routes (organization and invitation, payment report and verification, creative upload with a marker inside the PNG bytes, delivery import with raw-row markers, report publish and download, agreement, statement, approval and manual payout) with sentinels in every sensitive input, then scans every captured console line and stdout/stderr write, every `audit_event` row (all columns as JSON) and the outbox for the sentinels, the invitation token, the upload token, the storage key, the file hash, a base64 slice of the file, the payment references, clearance and payout references, e-mail addresses and session cookies. It first proves the sentinels exist in their own tables and that the log capture sees an application log line.
+
+`tests/e2e/leaks.spec.ts` (extended): all three production builds must contain a Release B portal client marker (so the scan covers portal chunks), and no Release B environment variable name, server-side identifier, private column name or browser source map.
+
+`tests/integration/concurrency-scale.test.ts` (real PostgreSQL, real connections): 24 overlapping wall holds (exactly one wins), 12 disjoint weeks (all win), 40 single-slot holds on an 8-slot screen (exactly 8 win, on 8 different units), mixed quantities never above 8 slots, 12 concurrent confirms (one booking, one invoice, one committed reservation), 16 concurrent payment verifications (one applies, one audit row), 12 duplicate payment reports (one row), 12 concurrent statement approvals (one approval, one audit row), 12 concurrent upload completions (one version). `KERYX_CONCURRENCY_SCALE` multiplies the counts. `pnpm test:stability -- --runs N [--scale S] --files <files> [--out file]` repeats any integration files in fresh throwaway databases and prints the number of clean runs and any flaky or always-failing test. Results are recorded in `docs/release-b-verification.md`.
+
+Dependency and secret scans: `pnpm security:audit` (production dependencies, moderate and above) and `pnpm security:secrets` run as part of the B11 verification. Their output is recorded in `docs/release-b-verification.md` with the date.
+
+## 13. What these suites do not prove
+
+- Real Google sign-in, Neon, `btree_gist` on Neon, a real object store, a real malware scanner and a real device log are not exercised (rows 9, 10, 20, 23, 28 above).
+- Authorization is tested with synthetic principals and database sessions, not with a live browser sign-in. The Playwright journey in FEAT-004 adds browser coverage of pages with a session.
+- The matrix proves the guards of the routes that exist. It does not prove business rules; those are in the module tests.
+- Timing side channels (for example the cost difference between a foreign and a missing id) are not measured.
