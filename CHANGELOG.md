@@ -21,6 +21,9 @@ Release B, task B9 (delivery evidence, screen log import, reports) and the B8 do
 - Portal report `sourceCoverage` no longer carries vendor system names or file hashes.
 - Report basis text shows coverage percentages with two decimals instead of rounding a small ratio to 0%.
 
+### Fixed
+- B5 report gate: a stored report snapshot with a malformed shape (null, missing keys, wrong types, unknown statuses) is treated as stating no figure, so the gate stays closed instead of throwing. The read lives in the pure `snapshotStatesFigure` and is covered by unit tests and by integration tests that call `hasPublishedReport` on real PostgreSQL.
+
 ## [0.18.0] - 2026-12-31
 
 Release B, task B7 (portal pages). Behind `ENABLE_PILOT_PORTAL`. Live Google sign-in, real Vercel Blob upload and real malware scanning were not exercised.

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { classifyRows, normalizeRecord, parseCsv, parseJsonLog, parseLog, parseTime, previewTokenOf, missingMappedColumns, type MatchContext } from "./import";
-import { computeMetrics, dateToMs, intersect, mergeIntervals, subtractIntervals, summarizeWall, timeToSeconds, type MetricsInput } from "./metrics";
+import { computeMetrics, dateToMs, snapshotStatesFigure, intersect, mergeIntervals, subtractIntervals, summarizeWall, timeToSeconds, type MetricsInput } from "./metrics";
 import { portalCoverage } from "./report";
 import { escapeHtml, csvCell, renderReportCsv, renderReportHtml } from "./render";
 import { createReportSchema, importRequestSchema, mappingSchema, recordEvidenceSchema } from "./schema";
@@ -447,5 +447,25 @@ describe("report snapshot shape read by the B5 gate", () => {
     expect(snap.screen?.coverageRatio.status).toBeDefined();
     const wall = summarizeWall as unknown;
     expect(typeof wall).toBe("function");
+  });
+});
+
+describe("snapshotStatesFigure (read by hasPublishedReport)", () => {
+  const m = (status: unknown) => ({ status });
+  const screen = (plays: unknown, cov: unknown) => ({ screen: { completedPlays: m(plays), coverageRatio: m(cov) }, wall: null });
+  it("qualifies when one figure is KNOWN or PARTIAL", () => {
+    expect(snapshotStatesFigure(screen("KNOWN", "UNAVAILABLE"))).toBe(true);
+    expect(snapshotStatesFigure(screen("UNAVAILABLE", "PARTIAL"))).toBe(true);
+    expect(snapshotStatesFigure({ screen: null, wall: { daysCovered: m("KNOWN") } })).toBe(true);
+  });
+  it("does not qualify when every figure is UNAVAILABLE", () => {
+    expect(snapshotStatesFigure(screen("UNAVAILABLE", "UNAVAILABLE"))).toBe(false);
+    expect(snapshotStatesFigure({ screen: null, wall: { daysCovered: m("UNAVAILABLE") } })).toBe(false);
+  });
+  it("fails closed and never throws on malformed shapes", () => {
+    const bad: unknown[] = [null, undefined, 1, "x", [], {}, { screen: null }, { screen: 5 }, { screen: {} }, { screen: { completedPlays: null } }, { screen: { completedPlays: "KNOWN" } },
+      { screen: { completedPlays: {} } }, { screen: { coverageRatio: 7 } }, { wall: { daysCovered: [] } }, { wall: "KNOWN" }, screen("known", "OTHER"), screen(1, true), screen(null, undefined)];
+    for (const b of bad) expect(() => snapshotStatesFigure(b)).not.toThrow();
+    for (const b of bad) expect(snapshotStatesFigure(b)).toBe(false);
   });
 });

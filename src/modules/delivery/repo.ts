@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, lte, or, sql } from "drizzle-orm";
 import type { DbExecutor } from "@/db/client";
-import type { ReportSnapshot } from "./types";
+import { snapshotStatesFigure } from "./metrics";
 import { booking, bookingLine, creativeVersion, deliveryCoverage, deliveryCreativeMap, deliveryDeviceMap, deliveryEvent, evidence, fileAsset, incident, ingestionBatch, placement, report } from "@/db/schema";
 
 export type BatchRow = typeof ingestionBatch.$inferSelect;
@@ -279,9 +279,7 @@ export async function hasPublishedReport(executor: DbExecutor, bookingId: string
     .where(and(eq(report.bookingId, bookingId), eq(report.status, "PUBLISHED"), lte(report.periodStart, b.startDate), gte(report.periodEnd, b.endDate)))
     .orderBy(desc(report.publishedAt));
   for (const r of rows) {
-    const snap = r.snapshot as Partial<Pick<ReportSnapshot, "screen" | "wall">>;
-    const states = [snap.screen?.completedPlays.status, snap.screen?.coverageRatio.status, snap.wall?.daysCovered.status];
-    if (r.publishedAt && states.some((x) => x !== undefined && x !== "UNAVAILABLE")) return { publishedAt: r.publishedAt };
+    if (r.publishedAt && snapshotStatesFigure(r.snapshot)) return { publishedAt: r.publishedAt };
   }
   return null;
 }

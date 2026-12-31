@@ -9,6 +9,7 @@ import * as creatives from "../../src/modules/creatives/service";
 import type { CreativeRuntime } from "../../src/modules/creatives/runtime";
 import { EICAR_TEST_STRING, notConfiguredScanner, testScanner } from "../../src/modules/creatives/scanner";
 import { MemoryMediaStore } from "../../src/modules/creatives/storage";
+import { hasPublishedReport } from "../../src/modules/delivery/repo";
 import * as evidenceSvc from "../../src/modules/delivery/evidence";
 import * as reports from "../../src/modules/delivery/report";
 import * as svc from "../../src/modules/delivery/service";
@@ -518,6 +519,65 @@ describe("B5 completion gate", () => {
     expect((await complete(b.bookingId)()).data.status).toBe("COMPLETED");
     const audit = (await q(`SELECT metadata FROM audit_event WHERE action = 'BOOKING_REPORT_EXCEPTION_RECORDED'`)).rows;
     expect(JSON.stringify(audit)).not.toMatch(/no usable vendor logs/);
+  });
+});
+
+describe("hasPublishedReport on stored snapshots", () => {
+  const met = (status: unknown) => ({ status, value: null });
+  const good = { screen: { completedPlays: met("KNOWN"), coverageRatio: met("UNAVAILABLE") }, wall: null };
+  const insertPublished = (bookingId: string, snapshot: unknown, extra: Record<string, unknown> = {}) =>
+    insertRow(database.pool, "report", {
+      booking_id: bookingId,
+      period_start: "2031-01-01",
+      period_end: "2031-01-08",
+      source_coverage: JSON.stringify({ note: "SYNTHETIC" }),
+      metrics_snapshot: JSON.stringify(snapshot),
+      status: "PUBLISHED",
+      approved_by: admin.id,
+      approved_at: NOW.toISOString(),
+      published_by: admin.id,
+      published_at: NOW.toISOString(),
+      ...extra,
+    });
+  const fresh = async () => {
+    const b = await insertBookingFixture(database.pool, { format: "SCREEN", resolution_width_px: 1920, resolution_height_px: 1080, orientation: "LANDSCAPE", operating_hours_spec: JSON.stringify({ summary: "SYNTHETIC" }), capacity: 2 });
+    return b.bookingId;
+  };
+  it("returns null, without throwing, for malformed or unknown snapshot shapes", async () => {
+    const shapes: unknown[] = [null, 5, "KNOWN", [], {}, { screen: null, wall: null }, { screen: {} }, { screen: { completedPlays: "KNOWN" } },
+      { screen: { completedPlays: null, coverageRatio: null } }, { wall: { daysCovered: [] } }, { screen: { completedPlays: met("known"), coverageRatio: met("DONE") } }, { screen: { completedPlays: met(1), coverageRatio: met(true) } }];
+    for (const [i, snap] of shapes.entries()) {
+      const id = await fresh();
+      await insertPublished(id, snap);
+      expect(await hasPublishedReport(db(), id), `shape ${i}`).toBeNull();
+    }
+  });
+  it("does not qualify when every figure is UNAVAILABLE", async () => {
+    const id = await fresh();
+    await insertPublished(id, { screen: { completedPlays: met("UNAVAILABLE"), coverageRatio: met("UNAVAILABLE") }, wall: null });
+    expect(await hasPublishedReport(db(), id)).toBeNull();
+  });
+  it("does not qualify when the report does not span the whole contract", async () => {
+    const id = await fresh();
+    await insertPublished(id, good, { period_end: "2031-01-07" });
+    expect(await hasPublishedReport(db(), id)).toBeNull();
+    const id2 = await fresh();
+    await insertPublished(id2, good, { period_start: "2031-01-02" });
+    expect(await hasPublishedReport(db(), id2)).toBeNull();
+  });
+  it("ignores a DRAFT even with a good snapshot", async () => {
+    const id = await fresh();
+    await insertPublished(id, good, { status: "DRAFT", approved_by: null, approved_at: null, published_by: null, published_at: null });
+    expect(await hasPublishedReport(db(), id)).toBeNull();
+  });
+  it("qualifies with a valid published report, even beside a malformed one", async () => {
+    const id = await fresh();
+    await insertPublished(id, { screen: 5 });
+    await insertPublished(id, good, { revision: 2 });
+    expect(await hasPublishedReport(db(), id)).toMatchObject({ publishedAt: expect.any(Date) });
+    const w = await fresh();
+    await insertPublished(w, { screen: null, wall: { daysCovered: met("PARTIAL") } });
+    expect(await hasPublishedReport(db(), w)).not.toBeNull();
   });
 });
 

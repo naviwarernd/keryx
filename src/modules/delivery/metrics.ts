@@ -235,3 +235,20 @@ export function summarizeWall(input: WallInput): WallSummary {
     incidents: input.incidents.map((i) => ({ from: i.from === null ? null : new Date(i.from).toISOString(), to: i.to === null ? null : new Date(i.to).toISOString(), state: i.state })),
   };
 }
+
+const FIGURE_STATUSES: ReadonlySet<unknown> = new Set(["KNOWN", "PARTIAL"]);
+const statusAt = (node: unknown, key: string): unknown => {
+  if (typeof node !== "object" || node === null) return undefined;
+  const metric = (node as Record<string, unknown>)[key];
+  return typeof metric === "object" && metric !== null ? (metric as Record<string, unknown>).status : undefined;
+};
+
+/**
+ * Whether a stored report snapshot states at least one figure: completed plays or log coverage for a screen, days covered for a wall.
+ * Reads untrusted JSON and never throws. Any malformed shape, unknown status or all-UNAVAILABLE snapshot returns false, so the B5 gate stays closed.
+ */
+export function snapshotStatesFigure(snapshot: unknown): boolean {
+  if (typeof snapshot !== "object" || snapshot === null) return false;
+  const s = snapshot as Record<string, unknown>;
+  return [statusAt(s.screen, "completedPlays"), statusAt(s.screen, "coverageRatio"), statusAt(s.wall, "daysCovered")].some((x) => FIGURE_STATUSES.has(x));
+}

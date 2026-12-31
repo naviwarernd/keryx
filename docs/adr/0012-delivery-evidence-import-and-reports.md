@@ -36,6 +36,7 @@ Two-step upload because the `PrivateMediaStore` port has no server-side put: sta
 
 ## Reports and portal
 - `POST /api/v1/admin/bookings/:id/reports` (LIVE or COMPLETED, period inside the contract dates) creates a DRAFT. `POST /api/v1/admin/reports/:id/publish` (expectedVersion) publishes and bumps the booking version because the B5 gate changes.
+The B5 gate reads the stored snapshot defensively (`snapshotStatesFigure`): a malformed or unknown snapshot counts as stating no figure, so the gate stays closed and never throws.
 - `GET /api/v1/portal/bookings/:id/reports` returns only own-organization PUBLISHED reports through an explicit allowlist (`PORTAL_REPORT_KEYS`), flags the newest revision per period and shows an honest empty state. `sourceCoverage` is projected to import count, gap intervals and device counts; vendor system names and import file hashes stay internal. A foreign booking answers 404.
 - Download `.../reports/:reportId/download?format=html|csv` is generated, escaped, formula-safe for CSV, `attachment`, `private, no-store`, `nosniff`, with a `default-src 'none'` CSP. There is no PDF dependency.
 
