@@ -5,6 +5,8 @@ import { getDb } from "@/db/client";
 import { LEAD_STATES } from "@/modules/leads/constants";
 import { overviewCounts } from "@/modules/leads/admin-service";
 import { requirePageStaff } from "@/app/admin/staff";
+import { isPilotPortalEnabled } from "@/lib/env";
+import { operationsCounts } from "@/modules/bookings/service";
 import { outboxCounts } from "@/modules/notifications/admin-service";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +25,7 @@ export default async function AdminOverview() {
   const staff = await requirePageStaff();
   const counts = await overviewCounts(getDb(), staff);
   const mail = await outboxCounts(getDb(), staff);
+  const ops = isPilotPortalEnabled() ? await operationsCounts(getDb(), staff) : null;
 
   return (
     <div className="space-y-8">
@@ -72,6 +75,17 @@ export default async function AdminOverview() {
           Follow-ups count open leads (New, Contacted, Qualified) that have a follow-up date. Set the date on the lead page.
         </p>
       </section>
+
+      {ops ? (
+        <section aria-labelledby="ops-heading" data-testid="operations-counters">
+          <h2 id="ops-heading" className="mb-3 text-xl font-bold">Operations</h2>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Stat name="Payments awaiting verification" value={ops.paymentsAwaitingVerification} href="/admin/bookings" />
+            <Stat name="Open incidents" value={ops.openIncidents} href="/admin/incidents?state=OPEN" />
+          </dl>
+          <p className="mt-3 text-sm">Counts only, read live from the database. Holds due and approvals expiring are not counted here yet.</p>
+        </section>
+      ) : null}
 
       <section aria-labelledby="mail-heading">
         <h2 id="mail-heading" className="mb-3 text-xl font-bold">Notifications</h2>

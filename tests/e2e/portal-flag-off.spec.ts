@@ -72,3 +72,37 @@ test("quote pages, APIs, server routes and the cron route are 404 with the flag 
     expect(response.status(), route).toBe(404);
   }
 });
+
+test("booking, invoice, payment and incident pages and APIs are 404 with the flag off, with no side effects", async ({ request, page }) => {
+  const origin = { origin: "http://127.0.0.1:3100" };
+  const id = "00000000-0000-4000-8000-000000000000";
+  for (const route of ["/admin/bookings", `/admin/bookings/${id}`, "/admin/incidents"]) {
+    const response = await page.goto(route);
+    // No session: either a plain 404 or the sign-in redirect is acceptable, never page content.
+    expect([200, 404], route).toContain(response?.status());
+    await expect(page.getByRole("heading", { name: /^(Bookings|Booking|Incidents)$/ })).toHaveCount(0);
+  }
+  for (const [method, route, data] of [
+    ["get", "/api/v1/admin/bookings", undefined],
+    ["get", `/api/v1/admin/bookings/${id}`, undefined],
+    ["post", `/api/v1/admin/bookings/${id}/transition`, { target: "SCHEDULED", expectedVersion: 1 }],
+    ["post", `/api/v1/admin/bookings/${id}/schedule`, { expectedVersion: 1 }],
+    ["post", `/api/v1/admin/bookings/${id}/creative-approval`, { expectedVersion: 1, reason: "x" }],
+    ["post", `/api/v1/admin/bookings/${id}/report-exception`, { expectedVersion: 1, reason: "x" }],
+    ["post", `/api/v1/admin/bookings/${id}/cancel`, { expectedVersion: 1 }],
+    ["post", `/api/v1/admin/bookings/${id}/invoice`, { reason: "x" }],
+    ["get", `/api/v1/admin/bookings/${id}/operations`, undefined],
+    ["post", `/api/v1/admin/invoices/${id}/payments`, {}],
+    ["post", `/api/v1/admin/invoices/${id}/refunds`, {}],
+    ["post", `/api/v1/admin/invoices/${id}/void`, { expectedVersion: 1, reason: "x" }],
+    ["post", `/api/v1/admin/payments/${id}/verify`, { expectedVersion: 1 }],
+    ["post", `/api/v1/admin/payments/${id}/reject`, { expectedVersion: 1, reason: "x" }],
+    ["post", `/api/v1/admin/payments/${id}/reverse`, { expectedVersion: 1, reason: "x" }],
+    ["get", `/api/v1/admin/placements/${id}/incidents`, undefined],
+    ["post", `/api/v1/admin/placements/${id}/incidents`, { cause: "x" }],
+    ["post", `/api/v1/admin/incidents/${id}/resolve`, { expectedVersion: 1, response: "x" }],
+  ] as const) {
+    const response = await request[method](route, { data, headers: origin });
+    expect(response.status(), route).toBe(404);
+  }
+});

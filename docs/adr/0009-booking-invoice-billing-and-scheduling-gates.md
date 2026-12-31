@@ -1,6 +1,6 @@
 # ADR 0009: Booking, invoice and billing (B5)
 
-Status: in progress for B5 (0.16.0). This file is extended by the later B5 features (booking state machine, scheduling gates, cancellation, incidents). Sections for those are added when they are implemented.
+Status: accepted for B5 (0.16.0). Part 1 covers invoices, payments, refunds and credits. Part 2 covers the booking lifecycle, gates, cancellation and incidents. Part 3 covers the admin UI.
 
 ## Invoice at confirm
 - Confirm (ADR 0008) now also issues **exactly one invoice** in the same transaction as the booking. If either insert fails the whole confirm rolls back. The invoice repeats the accepted quote's subtotal, tax and total (integer pesewas, GHS) and snapshots the terms (quote reference and revision, terms version, contract reference, acceptance times) and the tax labels the founder typed on the quote lines. Nothing is recalculated and no tax rate or tax name is invented. The snapshots state that wording and tax status are pending accountant approval (docs/01, docs/06).
@@ -70,4 +70,19 @@ Status: in progress for B5 (0.16.0). This file is extended by the later B5 featu
 
 ## Consequences (part 2)
 - Migration 0007 is additive: four tables, `incident.resolved_by`, and triggers (`booking_state_machine`, append-only guards, `booking_schedule_immutable`, `incident_no_delete`, `incident_resolved_final`). The B1 test that moved a booking through statuses with raw SQL now inserts the records the database requires. Re-run the GRANT in docs/05 after applying it.
-- Left for FEAT-003 (UI) and later: pages and buttons that call these routes, the Operations counters, and the manual-record revoke if the founder wants one.
+- Left for later: the manual-record revoke, if the founder wants one.
+
+# Part 3: admin UI (0.16.0)
+
+## Pages and actions
+- `/admin/bookings` (list with state filter, derived payment status, awaiting-verification count, open-incident flag and the blocker count of the next step), `/admin/bookings/[id]` and `/admin/incidents` (list, state filter, resolve). The quote page links to its booking. Opening an incident happens on the booking page (a placement of that booking), so there is no free-form placement id field.
+- The booking page shows the next-step panel with every blocker as a list item (the same `blockersFor` the transition uses, so the page and the command cannot disagree), gates and schedule readiness, the invoice with payments, record, verify, reject, reverse, refund or credit and void forms, booked lines, incidents, the cancellation form and record, and a PII-free audit timeline (booking, invoice and payment events).
+- Verification needs a checked confirmation box and a cleared-funds evidence reference. Scheduling and completion buttons appear only when there are no blockers; activation shows its time and evidence note form only then. Cancellation always shows its financial handling choice.
+- Server actions call the same services as the routes. `requirePortalFlag` runs first (404 and no data read with the flag off), the service re-checks the staff row, and failures redirect with an allowlisted error code. Payment references, notes and reasons never appear in a URL. Pages are `force-dynamic` with noindex metadata.
+- Nav entries "Bookings" and "Incidents" appear only with the flag on.
+
+## Operations counters
+- The overview shows two real counts when the flag is on: payments awaiting verification (REPORTED) and open incidents. Holds due and approvals expiring are deferred: they are not counted yet.
+
+## Verification
+- Playwright (flag-on app, port 3102) covers the full flow, duplicate payment and void, cancellation and re-hold, axe, a keyboard path and overflow at 320, 360, 768 and 1440. The flag-off project checks the pages and every route return 404 or sign-in without content. Screenshots (synthetic fixtures) are `docs/screenshots/admin-booking*`, `admin-bookings-*` and `admin-incidents-*`.

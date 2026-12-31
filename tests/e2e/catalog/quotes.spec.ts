@@ -50,7 +50,7 @@ test("staff holds, sees a conflict from a competing quote, sends, records accept
   await expect(page.getByTestId("quote-notice")).toContainText("booking confirmed");
   await expect(page.getByTestId("quote-status")).toContainText("Accepted");
   await expect(page.getByTestId("booking-reference")).toHaveText(/^BK-[A-Z0-9]{8}$/);
-  await expect(page.getByTestId("booking-panel")).toContainText("None exists for this booking");
+  await expect(page.getByTestId("booking-panel")).toContainText("One invoice was issued");
   await expect(page.getByTestId("timeline")).toContainText("QUOTE_ACCEPTED");
 
   // The booking survives a reload.

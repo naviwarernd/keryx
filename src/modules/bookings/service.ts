@@ -1,7 +1,7 @@
 import "server-only";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, or } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { booking, invoice, organization, quote } from "@/db/schema";
+import { auditEvent, booking, incident, invoice, organization, paymentRecord, quote } from "@/db/schema";
 import { AdminError } from "@/modules/admin/errors";
 import { assertActiveAdmin } from "@/modules/admin/authz";
 import * as billingRepo from "@/modules/billing/repo";
@@ -89,4 +89,38 @@ export async function getBookingDetail(db: Database, ctx: Ctx, id: string): Prom
       payment: issued?.summary ?? null,
     };
   });
+}
+
+export type TimelineEvent = { id: string; action: string; actorType: string; occurredAt: Date };
+
+/** PII-free audit events for one booking, its invoices and their payments, oldest first. Reads ids only from rows of this booking. */
+export async function getBookingTimeline(db: Database, ctx: Ctx, id: string): Promise<TimelineEvent[]> {
+  await assertActiveAdmin(db, ctx);
+  if (!isUuid(id)) throw new AdminError("NOT_FOUND", "Booking not found.");
+  const invoices = await db.select({ id: invoice.id }).from(invoice).where(eq(invoice.bookingId, id));
+  const invoiceIds = invoices.map((i) => i.id);
+  const payments = invoiceIds.length ? await db.select({ id: paymentRecord.id }).from(paymentRecord).where(inArray(paymentRecord.invoiceId, invoiceIds)) : [];
+  const paymentIds = payments.map((p) => p.id);
+  return db
+    .select({ id: auditEvent.id, action: auditEvent.action, actorType: auditEvent.actorType, occurredAt: auditEvent.occurredAt })
+    .from(auditEvent)
+    .where(
+      or(
+        and(eq(auditEvent.entityType, "booking"), eq(auditEvent.entityId, id)),
+        invoiceIds.length ? and(eq(auditEvent.entityType, "invoice"), inArray(auditEvent.entityId, invoiceIds)) : undefined,
+        paymentIds.length ? and(eq(auditEvent.entityType, "payment"), inArray(auditEvent.entityId, paymentIds)) : undefined,
+      ),
+    )
+    .orderBy(asc(auditEvent.occurredAt), asc(auditEvent.id))
+    .limit(200);
+}
+
+/** Real counters for the Operations overview: reported payments awaiting verification and open incidents. Holds due and approvals expiring are not counted here. */
+export async function operationsCounts(db: Database, ctx: Ctx): Promise<{ paymentsAwaitingVerification: number; openIncidents: number }> {
+  await assertActiveAdmin(db, ctx);
+  const [[p], [i]] = await Promise.all([
+    db.select({ n: count() }).from(paymentRecord).where(eq(paymentRecord.state, "REPORTED")),
+    db.select({ n: count() }).from(incident).where(eq(incident.state, "OPEN")),
+  ]);
+  return { paymentsAwaitingVerification: Number(p?.n ?? 0), openIncidents: Number(i?.n ?? 0) };
 }
