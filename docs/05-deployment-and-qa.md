@@ -143,6 +143,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO keryx_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO keryx_app;
 -- Release B (migrations 0002 and 0003) adds 18 tables, 0006 adds payment_adjustment, and 0007 adds booking_schedule, booking_gate_record, booking_activation and booking_cancellation (plus the incident.resolved_by column). Migration 0008 (B6) adds columns to `file_asset` and `creative_version` only, so no new GRANT is needed, but the runtime role must keep DELETE on `file_asset` (the creative purge hard-deletes failed uploads). Run the GRANT above again after applying them.
+-- Migration 0010 (B7) adds two columns to `lead` only, so no new GRANT is needed.
 -- After each migration that adds tables, run the GRANT above again, or set default privileges for the owner role:
 -- ALTER DEFAULT PRIVILEGES FOR ROLE <migration_owner> IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO keryx_app;
 ```
