@@ -116,10 +116,11 @@ describe("quote and quote_line", () => {
 
   it("ACCEPTED needs written proof fields, and only an accepted row has acceptance fields", async () => {
     const f = await insertQuoteFixture(database.pool);
-    await expectPgError(q(`UPDATE quote SET status = 'ACCEPTED', valid_until = now() + interval '1 day' WHERE id = $1`, [f.quoteId]), PG.check, "quote_accepted_check");
+    await q(`UPDATE quote SET status = 'SENT', sent_at = now(), valid_until = now() + interval '1 day' WHERE id = $1`, [f.quoteId]);
+    await expectPgError(q(`UPDATE quote SET status = 'ACCEPTED' WHERE id = $1`, [f.quoteId]), PG.check, "quote_accepted_check");
     await expectPgError(q(`UPDATE quote SET accepted_at = now() WHERE id = $1`, [f.quoteId]), PG.check, "quote_accepted_check");
     await expectPgError(
-      q(`UPDATE quote SET status = 'ACCEPTED', valid_until = now() + interval '1 day', accepted_at = now(), accepted_by = $2 WHERE id = $1`, [f.quoteId, f.staffId]),
+      q(`UPDATE quote SET status = 'ACCEPTED', accepted_at = now(), accepted_by = $2 WHERE id = $1`, [f.quoteId, f.staffId]),
       PG.check,
       "quote_accepted_check",
     );

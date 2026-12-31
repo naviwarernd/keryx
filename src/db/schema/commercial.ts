@@ -60,6 +60,15 @@ export const quote = pgTable(
     // Private: the terms version and the written-acceptance proof (contract or evidence reference).
     termsVersion: text("terms_version"),
     contractRef: text("contract_ref"),
+    // B4: when the written acceptance was received (distinct from the time an admin recorded it) and a PII-free note.
+    acceptanceReceivedAt: timestamp("acceptance_received_at", { withTimezone: true }),
+    acceptanceNote: text("acceptance_note"),
+    // Hold length for this quote in hours. 48 is the documented proposal; the founder sets it per quote.
+    holdDurationHours: integer("hold_duration_hours").notNull().default(48),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    // DECLINED, WITHDRAWN and EXPIRED are closed states with a close time; DECLINED and WITHDRAWN also need a reason.
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closedReason: text("closed_reason"),
     createdBy: text("created_by")
       .notNull()
       .references(() => staff.userId, { onDelete: "restrict" }),
@@ -71,6 +80,8 @@ export const quote = pgTable(
     uniqueIndex("quote_reference_key").on(t.reference),
     index("quote_org_idx").on(t.organizationId, t.status),
     index("quote_lead_idx").on(t.leadId),
+    // An amendment replaces at most one quote revision, so a revision chain never forks.
+    uniqueIndex("quote_supersedes_key").on(t.supersedesQuoteId).where(sql`${t.supersedesQuoteId} is not null`),
     index("quote_validity_idx").on(t.validUntil).where(sql`${t.status} = 'SENT'`),
     check("quote_status_check", sql`${t.status} in (${inList(QUOTE_STATUSES)})`),
     check("quote_currency_check", sql`${t.currency} = 'GHS'`),
@@ -84,6 +95,13 @@ export const quote = pgTable(
         and (${t.status} <> 'ACCEPTED' or (${t.acceptedBy} is not null and ${t.termsVersion} is not null and ${t.contractRef} is not null))`,
     ),
     check("quote_version_check", sql`${t.version} >= 1`),
+    check("quote_hold_duration_check", sql`${t.holdDurationHours} between 1 and 720`),
+    check(
+      "quote_closed_check",
+      sql`(${t.status} not in ('DRAFT', 'SENT', 'ACCEPTED') or ${t.closedAt} is null)
+        and (${t.status} not in ('DECLINED', 'EXPIRED', 'WITHDRAWN') or ${t.closedAt} is not null)
+        and (${t.status} not in ('DECLINED', 'WITHDRAWN') or (${t.closedReason} is not null and char_length(btrim(${t.closedReason})) > 0))`,
+    ),
   ],
 );
 

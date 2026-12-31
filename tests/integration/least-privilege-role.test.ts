@@ -130,6 +130,12 @@ describe("least-privilege runtime role", () => {
     await rolePool.query(`INSERT INTO organization (display_name) VALUES ('SYNTHETIC role org')`);
     await rolePool.query(`UPDATE quote SET status = 'DRAFT' WHERE id = $1`, [f.quoteId]);
 
+    // B4: the quote state machine and the draft-only line guard hold for the restricted role too.
+    await database.pool.query(`UPDATE quote SET status = 'SENT', sent_at = now(), valid_until = now() + interval '1 day' WHERE id = $1`, [f.quoteId]);
+    await rolePool.query(`UPDATE quote SET status = 'DECLINED', closed_at = now(), closed_reason = 'SYNTHETIC' WHERE id = $1`, [f.quoteId]);
+    expect(await sqlState(rolePool.query(`UPDATE quote SET status = 'ACCEPTED', accepted_at = now() WHERE id = $1`, [f.quoteId]))).toBe(INTEGRITY);
+    expect(await sqlState(rolePool.query(`UPDATE quote_line SET quantity = 5 WHERE id = $1`, [f.quoteLineId]))).toBe(INTEGRITY);
+
     const b = await insertBookingFixture(database.pool);
     expect(await sqlState(rolePool.query(`UPDATE quote SET total_pesewas = 1, subtotal_pesewas = 1 WHERE id = $1`, [b.quoteId]))).toBe(INTEGRITY);
     expect(await sqlState(rolePool.query(`UPDATE booking_line SET booked_quantity = 9 WHERE id = $1`, [b.bookingLineId]))).toBe(INTEGRITY);
@@ -145,12 +151,14 @@ describe("least-privilege runtime role", () => {
       `ALTER TABLE reservation DISABLE TRIGGER reservation_unit_guard`,
       `DROP TRIGGER inventory_unit_guard ON inventory_unit`,
       `DROP TRIGGER quote_accepted_immutable ON quote`,
+      `DROP TRIGGER quote_state_machine ON quote`,
+      `DROP TRIGGER quote_line_draft_only ON quote_line`,
       `DROP TRIGGER report_published_immutable ON report`,
       `DROP FUNCTION keryx_reject_changes_except() CASCADE`,
     ];
     for (const statement of ddl) expect(await sqlState(rolePool.query(statement)), statement).toBe(PERMISSION_DENIED);
-    const enabled = (await database.pool.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname IN ('reservation_unit_guard','inventory_unit_guard','quote_accepted_immutable','report_published_immutable') AND tgenabled = 'O'`)).rows[0].n;
-    expect(enabled).toBe(4);
+    const enabled = (await database.pool.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgname IN ('reservation_unit_guard','inventory_unit_guard','quote_accepted_immutable','quote_state_machine','quote_line_draft_only','report_published_immutable') AND tgenabled = 'O'`)).rows[0].n;
+    expect(enabled).toBe(6);
   });
 
   it("cannot reach the migration bookkeeping schema", async () => {
