@@ -372,7 +372,7 @@ describe("timeline uses real timestamps only", () => {
     expect(detail.timeline.map((e: { key: string }) => e.key)).toEqual(["QUOTE_ACCEPTED", "BOOKING_CONFIRMED", "SCHEDULED", "LIVE"]);
     expect(JSON.stringify(detail)).not.toContain("SYNTHETIC evidence");
     for (const e of detail.timeline) expect(new Date(e.at).getTime()).not.toBeNaN();
-    expect(detail.delivery).toEqual({ available: false, message: "Delivery reports will appear here once available." });
+    expect(detail.delivery).toEqual({ available: false, message: "Delivery reports will appear here once available.", reports: [] });
   });
 });
 

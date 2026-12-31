@@ -31,12 +31,12 @@ const STATUS_LABEL: Record<Metric["status"], string> = { KNOWN: "Known", PARTIAL
 
 /** What a figure reads as to a person. Missing is never shown as 0. */
 export function displayValue(label: string, m: Metric): string {
-  if (m.value === null) return label.startsWith("Completed plays") ? "Delivery count unavailable" : "Unavailable";
+  if (m.value === null) return label.startsWith("Completed plays") ? "Delivery count unavailable" : label.startsWith("Log coverage") ? "No log data" : "Unavailable";
   if (m.unit === "ratio") return `${Math.round(m.value * 10_000) / 100}%`;
   return `${m.value.toLocaleString("en-GB")} ${m.unit}`;
 }
 
-export function reportRows(r: PortalReportDto): Array<{ section: string; label: string; status: string; value: string; basis: string }> {
+export function reportRows(r: Pick<PortalReportDto, "snapshot">): Array<{ section: string; label: string; status: string; value: string; basis: string }> {
   const rows: Array<{ section: string; label: string; status: string; value: string; basis: string }> = [];
   const screen = r.snapshot.screen;
   if (screen) for (const [key, label] of SCREEN_LABELS) rows.push({ section: "Screen", label, status: STATUS_LABEL[screen[key].status], value: displayValue(label, screen[key]), basis: screen[key].basis });

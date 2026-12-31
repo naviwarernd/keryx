@@ -1,4 +1,5 @@
 import type { PaymentStatus } from "@/modules/billing/types";
+import type { PortalReportDto } from "@/modules/delivery/types";
 import type { BlockerCode, BookingStatus } from "@/modules/bookings/pure";
 import type {
   PortalBlocker,
@@ -284,6 +285,8 @@ export type DetailFacts = {
   versions: CreativeVersionFacts[];
   storageEnabled: boolean;
   role: string;
+  /** Own-organization PUBLISHED reports, already projected by the delivery module (ADR 0012). */
+  reports?: PortalReportDto[];
 };
 
 export function toBookingDetailDto(f: DetailFacts): PortalBookingDetail {
@@ -304,7 +307,7 @@ export function toBookingDetailDto(f: DetailFacts): PortalBookingDetail {
     blockers: f.blockers.map((b) => ({ code: b.code, message: b.message })),
     timeline: buildTimeline(f.timeline),
     creative: { versions: f.versions.map(toCreativeVersionDto), uploadsOpen: f.storageEnabled && uploadable },
-    delivery: { available: false, message: DELIVERY_EMPTY_MESSAGE },
+    delivery: { available: (f.reports ?? []).length > 0, message: (f.reports ?? []).length > 0 ? "Published delivery reports." : DELIVERY_EMPTY_MESSAGE, reports: f.reports ?? [] },
     can: { upload: f.role === "ADVERTISER_ADMIN" && uploadable, renew: renewalEligibility(f.status, f.role).eligible },
   };
 }

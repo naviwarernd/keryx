@@ -125,3 +125,26 @@ test("booking, invoice, payment and incident pages and APIs are 404 with the fla
     expect(response.status(), route).toBe(404);
   }
 });
+
+test("delivery admin pages and APIs are 404 with the flag off, with no side effects", async ({ request, page }) => {
+  const origin = { origin: "http://127.0.0.1:3100" };
+  const id = "00000000-0000-4000-8000-000000000000";
+  const response = await page.goto("/admin/delivery");
+  // No session: a plain 404 or the sign-in redirect, never the delivery page.
+  expect([200, 404]).toContain(response?.status());
+  await expect(page.getByRole("heading", { level: 1, name: "Delivery" })).toHaveCount(0);
+  for (const [method, route, data] of [
+    ["get", "/api/v1/admin/delivery/batches", undefined],
+    ["post", "/api/v1/admin/delivery/import", { mode: "dry_run" }],
+    ["get", "/api/v1/admin/delivery/mappings", undefined],
+    ["get", `/api/v1/admin/bookings/${id}/delivery`, undefined],
+    ["post", `/api/v1/admin/bookings/${id}/reports`, {}],
+    ["post", `/api/v1/admin/reports/${id}/publish`, { expectedVersion: 1 }],
+    ["get", `/api/v1/portal/bookings/${id}/reports`, undefined],
+    ["get", `/api/v1/portal/bookings/${id}/reports/${id}/download?format=csv`, undefined],
+  ] as const) {
+    const result = await request[method](route, { data, headers: origin });
+    expect(result.status(), route).toBe(404);
+    expect(result.headers()["cache-control"], route).toContain("no-store");
+  }
+});
