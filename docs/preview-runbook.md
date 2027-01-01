@@ -148,3 +148,89 @@ Optionally, run `pnpm db:rehearse` against a throwaway PostgreSQL (set `TEST_DAT
 - Revert the app by promoting the previous Vercel deployment. This is safe only while the schema is backward compatible with it.
 - Restore the database **only by explicit owner decision**, after the data loss window is known. Restore into a new target first, then switch `DATABASE_URL`. Never restore blindly over live data.
 - Record the release and the rollback in the decision log.
+
+## 13. Release B staging (pilot portal, preview only)
+
+Status: **nothing in this section has been run.** No Neon project, Vercel deployment or real sign-in exists. Release B (0.12.0 to 0.21.0) is built and gated, and verified only on synthetic data in disposable databases (`docs/release-b-verification.md`). Staging is the founder's step, and the founder signs off (13.7). Do not enable anything in production.
+
+### 13.1 Separate preview database
+
+Use the separate Neon preview project from section 2, with its own roles and a database name that contains `preview`. Never point a preview at the production database and never copy production data into it. Release B tables hold personal data (organizations, invitations, payments, files, delivery logs, statements), so the preview holds synthetic rows only until the founder decides otherwise in writing.
+
+### 13.2 `btree_gist` and migrations 0002 to latest
+
+Migration `0003` creates the `btree_gist` extension and the exclusion constraint (migrations `0002` to `0012` are all Release B) that stops two active reservations overlapping on one inventory unit. This was proven on embedded PostgreSQL 17 and 18 only. On Neon:
+
+1. Run `pnpm db:migrate` as the migrator role (direct connection). If `CREATE EXTENSION btree_gist` is refused for that role, stop and ask Neon support or use an owner role for that one statement. Do not skip it: without the constraint, double booking is possible.
+2. Confirm: `SELECT extname FROM pg_extension WHERE extname = 'btree_gist';` returns one row, and `SELECT conname FROM pg_constraint WHERE contype = 'x' AND conrelid = 'reservation'::regclass;` returns the exclusion constraint.
+3. Confirm all migrations are applied (the latest is `0012`) and re-run the `keryx_app` grants from section 2 for the new tables.
+4. As `keryx_app`, confirm that `UPDATE audit_event`, `TRUNCATE audit_event` and an UPDATE of a `PAID` settlement fail.
+5. Record the result in the decision log. Until this is done, `btree_gist` on Neon is NOT VERIFIED.
+
+### 13.3 Variables for the pilot portal (Preview scope only)
+
+| Variable | Preview value | Note |
+| --- | --- | --- |
+| `ENABLE_PILOT_PORTAL` | `true` only while running the staging checks | **Only in Preview.** Environment validation rejects `true` when `APP_ENV=production`. Keep it unset or `false` in Production. Set it back to `false` when the checks end. |
+| `RATE_LIMIT_HMAC_SECRET` | 32+ random characters, different from `BETTER_AUTH_SECRET` | **Required** in preview when the portal flag is on (validation fails otherwise). Before B11 a missing secret silently turned off every portal and admin write rate limit. |
+| `PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF` | `true` once a second ADMIN exists | The staff user who reported a payment cannot verify it. Default false. With one ADMIN, keep false or the step is impossible. ADR 0014. |
+| `CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF` | `true` once a second ADMIN exists | The staff user who overrode a scan cannot approve that creative. Default false. ADR 0014. |
+| `CREATIVE_STORAGE_MODE` | `off` | See 13.4. |
+| `CRON_SECRET` | unset | The hold-expiry cron route answers 404 without it. It is not scheduled anywhere (13.6). |
+| `BLOB_STORE_ID`, `BLOB_READ_WRITE_TOKEN`, `BLOB_WEBHOOK_PUBLIC_KEY` | unset | Not used: no real Blob adapter exists. |
+
+### 13.4 Creative storage in preview
+
+- `CREATIVE_STORAGE_MODE=test` is **not allowed** in preview: environment validation rejects it when `APP_ENV=preview`. The in-memory test adapter loses files on restart, stores nothing durable and must never hold real customer files. Do not work around it.
+- `vercel-blob` is **not built**: the mode answers 503. No real Blob adapter and no real malware scanner exist.
+- So in preview keep `CREATIVE_STORAGE_MODE=off`. Uploads answer a typed 503 and the portal says "Uploads are not enabled yet." The creative gate needs an approved, verified creative, so a booking cannot be scheduled in preview through the normal path. The full journey (including upload, scan and approval) was exercised only in a disposable test environment with the test adapter (`tests/e2e/pilot`).
+- Before any real customer file: build and review the real Blob adapter (private, write-once keys, scoped tokens) and a real scanner, then re-run the file-security suite against them.
+
+### 13.5 Preview smoke checks for Release B
+
+With the flag on in preview, synthetic data, deployment protection on:
+
+- [ ] `/portal` and `/admin/quotes` load for the right principals, answer `private, no-store` with noindex, and are absent from `/sitemap.xml` and allowed by no `robots.txt` rule.
+- [ ] With the flag set back to `false` and a redeploy, `/portal`, `/admin/quotes`, `/admin/bookings` and `GET /api/v1/portal/bookings` answer 404.
+- [ ] A member of organization B gets the same 404 for a booking of organization A as for an unknown id.
+- [ ] Vercel logs hold no connection string, email address, invitation token, payment reference or file content.
+- [ ] Real Google sign-in works for the staff account and for one invited test member (NOT VERIFIED until done).
+
+### 13.6 Known operational gaps in the repository
+
+- No `vercel.json` exists, so **no cron is scheduled**. Holds expire on read and write and from the admin "Expire due holds" action. To schedule `GET /api/cron/expire-holds` you would add a cron configuration and set `CRON_SECRET`. That has not been done or tested on Vercel.
+- **No cleanup job** exists for `rate_limit_window` and idempotency rows (`docs/release-b-retention.md`). They grow until a job or a manual delete exists.
+- Retention periods are proposals awaiting founder and legal approval. Only the creative purge and hold expiry are automated, and neither is scheduled.
+
+### 13.7 Founder sign-off checklist (B11)
+
+Each B11 requirement, with the evidence in the repository and what only the founder can confirm. "Automated" means it passed in disposable databases on synthetic data on 2027-01-01 (`docs/release-b-verification.md`).
+
+| B11 requirement | Evidence | Founder confirms |
+| --- | --- | --- |
+| Full pilot journey, enquiry to report | `tests/e2e/pilot/journey.spec.ts`, screenshots `docs/screenshots/journey-*` | [ ] Reviewed the screenshots. Understands that this is synthetic and not a live screen. |
+| Tenant isolation | `tests/integration/tenant-isolation-sweep.test.ts`, `tests/e2e/pilot/tenant-isolation.spec.ts`, DTO allowlist drift test | [ ] Accepts `docs/release-b-security-qa.md` sections 6 and 13 |
+| Authorization and legal/safety gating | `authz-matrix.test.ts`, `authz-actions-matrix.test.ts`, route coverage test, commitment and scheduling gate tests | [ ] Legal and safety approvals exist for the real site (not software) |
+| Print and media file security | `file-security-regression.test.ts`, B6 tests | [ ] Accepts that no real store or scanner exists yet |
+| Concurrent holds | `concurrency-scale.test.ts`, B4 concurrency tests on PostgreSQL 17 and 18 | [ ] Confirms the Neon `btree_gist` check (13.2) |
+| Invalid transitions | state machine unit and integration tests, negative-path e2e | [ ] |
+| Partial payment | B5 billing tests, journey steps 9 and 10 | [ ] Confirms money is verified from real bank or MoMo records, not screenshots |
+| Report with missing logs | B9 tests, journey report steps | [ ] Accepts "Delivery count unavailable" when logs are missing |
+| Retention | `retention-purge.test.ts`, `docs/release-b-retention.md` | [ ] Approves or changes the retention proposals with legal advice |
+| Backup and restore | `pnpm db:rehearse` (upgrade path OK, dump and restore NOT VERIFIED) | [ ] Performs the restore rehearsal from section 11 |
+| Security findings | `docs/release-b-security-qa.md` sections 1 and 9 | [ ] Accepts or schedules each open row |
+| Maker-checker | ADR 0014 | [ ] Decides when a second ADMIN exists and turns both flags on |
+
+### 13.8 Still required before production
+
+Release B must not be enabled in production until all of these are done. Software alone cannot do most of them.
+
+- **B8**: real CMS and hardware validation, offline recovery tests, a real log source (`docs/pilot/`). Not done.
+- **B12**: field acceptance with an approved placement and an authorized advertiser, real logs and photos, a verified receipt and a published report. Not done.
+- Legal, tax and insurance approvals (contract terms, tax treatment of invoices and host shares, site and operator insurance, privacy notice and data processing for advertisers).
+- A real private Blob adapter and a real malware scanner, with the file-security suite re-run against them.
+- Real Google sign-in verified for staff and for invited members.
+- `btree_gist` and least-privilege role verified on Neon, and a backup and restore rehearsal.
+- Cron scheduling configured (if wanted), plus a cleanup job for `rate_limit_window` and idempotency rows.
+- Both maker-checker flags on, with at least two ADMIN users.
+- A reviewed code change that lifts the production rejection of `ENABLE_PILOT_PORTAL`, made only after the above and the founder's written approval. B8 and B12 stay unticked in `.kiro/specs/keryx-pilot-operations/tasks.md` until they are real.

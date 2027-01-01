@@ -4,6 +4,38 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2027-01-01
+
+Release B, task B11 (full pilot E2E and security QA). Behind `ENABLE_PILOT_PORTAL`. Synthetic fixtures and test adapters only. **Release B exists, is gated and has not been verified against Neon, real Google sign-in, a real object store, a real scanner or real hardware.** Staging and founder sign-off are pending. B8 and B12 remain open. No dependency change.
+
+### Added
+- Full pilot journey in Playwright on a dedicated app (port 3105, project `chromium-pilot`): enquiry to renewal and host statement, negative paths (competing quote, expired hold, expired approval, open incident, payment reversal, rejected creative), cross-organization parity, viewer denial, cache and noindex checks. Screenshots `docs/screenshots/journey-*`.
+- Authorization matrix over every Release B route, page and server action with a coverage test that fails when a route has no registry entry (`tests/helpers/route-enumerator.ts`, `release-b-registry.ts`), tenant isolation sweep, DTO allowlist drift test, file security regression, output escaping, idempotency replay, rate limit, cookie flag, error shape and log and audit PII suites, and an extended client bundle leak scan.
+- Larger-scale real PostgreSQL concurrency suite and `pnpm test:stability` (repeat integration files, report flakes).
+- `pnpm db:rehearse` covers the upgrade from the v0.11.0 schema through all migrations with synthetic Release A and B rows preserved, and reports the dump and restore step as NOT VERIFIED when `pg_dump` is missing.
+- Optional `PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF` and `CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF` (default false; recommended true in production once a second ADMIN exists).
+- Docs: `docs/release-b-security-qa.md` (37-row known-gap triage), `docs/release-b-retention.md`, `docs/release-b-verification.md`, ADR `docs/adr/0014`, preview runbook section 13.
+
+### Changed
+- Upload completion is single-use per asset: a second completion is refused (422) and the test adapter refuses a second write to a key.
+- A renewal request while one is open returns a typed `RENEWAL_ALREADY_OPEN` (409) instead of a misleading success, and the renewal form errors use `aria-describedby`.
+- A cancelled booking shows a refund reminder until recorded refunds or credits equal the declared amount (a reminder, not a blocker).
+- Approving a host statement with REPORTED payments needs an explicit acknowledgement.
+- Preview now requires `RATE_LIMIT_HMAC_SECRET` (different from `BETTER_AUTH_SECRET`) when `ENABLE_PILOT_PORTAL=true`. Before, portal and admin write rate limits were silently off without it.
+- The test-adapter upload routes return the standard error envelope on a database error.
+- The scratch-database pool in integration tests has an `error` listener (see the `57P01` note below).
+
+### Verification (2027-01-01, Node 24.24.0)
+lint and typecheck clean; 624 unit tests; 845 integration tests on PostgreSQL 18 and 845 on PostgreSQL 17 (all passed); build succeeds; full Playwright run 237 passed, 50 skipped (screenshot specs), 0 failed; `pnpm security:audit` no known vulnerabilities; `pnpm security:secrets` clean (613 files); `pnpm db:generate` no drift; `pnpm db:rehearse` 4 OK and dump and restore NOT VERIFIED; stability 5 of 5 clean runs of two files. Details: `docs/release-b-verification.md`.
+
+### Known gaps
+- `57P01` seen once at the `billing-routes.test.ts` teardown on PostgreSQL 18 did not reproduce in about 25 isolated runs and every full run. A listener was added; the cause is unconfirmed.
+- Not verified: Neon and `btree_gist` on Neon, real Google sign-in, server action CSRF in process, `pg_dump` and `pg_restore`, Node 22, CI.
+- Not built: real Vercel Blob adapter (the `vercel-blob` mode answers 503), real malware scanner, cron scheduling (no `vercel.json`), cleanup job for `rate_limit_window` and idempotency rows, payout cap database constraint, refund record linking beyond the reminder.
+- Better Auth login CSRF with a foreign Origin and no cookie is accepted (provider default, Low).
+- Retention periods are proposals awaiting founder and legal approval.
+- B8 (CMS and hardware validation) and B12 (field acceptance and production rollout), legal, tax and insurance approvals are outstanding. The portal flag stays rejected in production.
+
 ## [0.20.0] - 2026-12-31
 
 Release B, task B10 (host statements and renewal quotes). Behind `ENABLE_PILOT_PORTAL`. Synthetic fixtures only. The software approves no host share: the founder must enter the share from a signed agreement. Tax and production exclusion relies on founder-entered quote snapshots. Statements are prepared manually and nothing is transferred.

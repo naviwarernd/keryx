@@ -139,6 +139,14 @@ Version 0.12.0 adds only the Release B database foundation (tasks B0 and B1): ad
 - Decisions and open owner items: `docs/adr/0004` to `0006` and `docs/release-b-readiness.md`. B0 (founder readiness) stays open; B1 is done at the schema level.
 - `pnpm db:rehearse` covers the upgrade from the v0.11.0 schema (migrations 0000 and 0001) to the Release B migrations with data preserved.
 
+### B11 pilot QA and status summary (0.21.0)
+
+**Release B exists, is gated behind `ENABLE_PILOT_PORTAL` (rejected in production), and is not verified in a deployed environment.** It was tested only on synthetic fixtures in disposable databases with test adapters: a full browser journey from enquiry to host statement, an authorization matrix over every Release B route, tenant isolation, file security, escaping, concurrency on PostgreSQL 17 and 18, and a migration upgrade rehearsal. Results and what was not verified are in `docs/release-b-verification.md`; the security matrix and the 37-row known-gap triage are in `docs/release-b-security-qa.md`; retention proposals are in `docs/release-b-retention.md`; preview staging steps and the founder sign-off checklist are in `docs/preview-runbook.md` section 13. Decisions: `docs/adr/0014`.
+
+- Small fixes: single-use upload completion, optional maker-checker flags (`PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF`, `CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF`), a typed "renewal already open" answer, a cancelled-booking refund reminder, acknowledgement of REPORTED payments before approving a statement, and a required `RATE_LIMIT_HMAC_SECRET` in preview when the portal is on.
+- Still required before production: B8 and B12 (real CMS, hardware and field acceptance, both unticked), legal, tax and insurance approvals, a real Blob adapter and scanner (neither is built), real Google sign-in, Neon `btree_gist` verification, cron scheduling (no `vercel.json`) and a cleanup job for rate limit and idempotency rows.
+- Staging and founder sign-off are pending. Nothing has been deployed.
+
 ### B2 portal access (0.13.0)
 
 Invite-only advertiser access exists behind `ENABLE_PILOT_PORTAL`, which `src/lib/env.ts` accepts only when `APP_ENV` is development, test or preview (production still rejects `true`). With the flag off, every portal page and API answers 404 before reading anything.
