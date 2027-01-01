@@ -440,6 +440,30 @@ describe("cancellation", () => {
     expect(JSON.stringify(audit)).not.toContain("SYNTHETIC");
   });
 
+  it("a declared refund or credit stays an OUTSTANDING reminder until recorded adjustments equal it; nothing is blocked", async () => {
+    const b = await book();
+    const p = await pay(b, 1000);
+    const done = await go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "REFUND_REQUIRED", amountPesewas: "600" }, T_BEFORE);
+    const track = async () => (await ops.getBookingOperations(db(), ctx(), b.booking.id, N(T_BEFORE))).cancellation!.refundTracking;
+    expect(done.data.cancellation!.refundTracking).toEqual({ kind: "REFUND", declaredPesewas: "600", recordedPesewas: "0", outstandingPesewas: "600", state: "OUTSTANDING" });
+    const adj = (kind: "REFUND" | "CREDIT", amount: number, v: number) => billing.recordAdjustment(db(), ctx(), b.invoice.id, { paymentId: p.id, expectedPaymentVersion: v, kind, amountPesewas: amount, reason: "SYNTHETIC" });
+    await adj("REFUND", 250, p.version);
+    expect(await track()).toEqual({ kind: "REFUND", declaredPesewas: "600", recordedPesewas: "250", outstandingPesewas: "350", state: "OUTSTANDING" });
+    // a CREDIT does not satisfy a declared REFUND
+    await adj("CREDIT", 350, p.version);
+    expect((await track())!.state).toBe("OUTSTANDING");
+    await adj("REFUND", 350, p.version);
+    expect(await track()).toEqual({ kind: "REFUND", declaredPesewas: "600", recordedPesewas: "600", outstandingPesewas: "0", state: "SETTLED" });
+    await adj("REFUND", 50, p.version);
+    expect(await track()).toMatchObject({ recordedPesewas: "650", outstandingPesewas: "0", state: "EXCEEDS" });
+  });
+
+  it("NO_REFUND_DUE cancellations have no refund reminder", async () => {
+    const b = await book();
+    const done = await go(b, { target: "CANCELLED", reason: "SYNTHETIC", financialHandling: "NO_REFUND_DUE" }, T_BEFORE);
+    expect(done.data.cancellation!.refundTracking).toBeNull();
+  });
+
   it("NO_REFUND_DUE while verified funds are held needs an explicit acknowledgement, which is audited with the retained net", async () => {
     const b = await book();
     await pay(b, 500);

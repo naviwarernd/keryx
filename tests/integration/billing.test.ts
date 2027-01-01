@@ -241,6 +241,40 @@ describe("verification", () => {
   });
 });
 
+describe("maker-checker on payment verification (PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF)", () => {
+  it("with the flag on the reporter cannot verify, another admin can; with it off the reporter can (default)", async () => {
+    const checker = await makeStaff(database);
+    const b = await book();
+    const p = newest(await report(b.invoice.id, 500));
+    const before = (await q(`SELECT state, version, verified_by FROM payment_record WHERE id = $1`, [p.id])).rows[0];
+    const auditBefore = await count("audit_event");
+    const e = await errOf(billing.verifyPayment(db(), ctx(), p.id, verifyBody(1), undefined, { requireDifferentVerifier: true }));
+    expect(e.code).toBe("FORBIDDEN");
+    expect((await q(`SELECT state, version, verified_by FROM payment_record WHERE id = $1`, [p.id])).rows[0]).toEqual(before);
+    expect(await count("audit_event")).toBe(auditBefore);
+    const ok = await billing.verifyPayment(db(), { userId: checker.id }, p.id, verifyBody(1), undefined, { requireDifferentVerifier: true });
+    expect(ok.payments.find((x) => x.id === p.id)!.state).toBe("VERIFIED");
+    const audit = (await q(`SELECT actor_id FROM audit_event WHERE entity_id = $1 AND action = 'PAYMENT_VERIFIED'`, [p.id])).rows;
+    expect(audit).toEqual([{ actor_id: checker.id }]);
+    // flag off: the same user may verify their own report
+    const own = newest(await report(b.invoice.id, 100));
+    const lenient = await billing.verifyPayment(db(), ctx(), own.id, verifyBody(1), undefined, { requireDifferentVerifier: false });
+    expect(lenient.payments.find((x) => x.id === own.id)!.state).toBe("VERIFIED");
+  });
+
+  it("reads the flag from the environment when no override is given", async () => {
+    const b = await book();
+    const p = newest(await report(b.invoice.id, 200));
+    process.env.PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF = "true";
+    try {
+      expect((await errOf(billing.verifyPayment(db(), ctx(), p.id, verifyBody(1)))).code).toBe("FORBIDDEN");
+    } finally {
+      delete process.env.PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF;
+    }
+    expect((await verify(p.id)).payments.find((x) => x.id === p.id)!.state).toBe("VERIFIED");
+  });
+});
+
 describe("reversal, refunds and credits", () => {
   it("reverses a verified payment with a reason and keeps the row; a reversed or rejected payment is final", async () => {
     const b = await book();

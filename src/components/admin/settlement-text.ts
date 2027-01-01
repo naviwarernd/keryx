@@ -17,7 +17,7 @@ export const SETTLEMENT_ERRORS: Record<string, string> = {
   VERSION_CONFLICT: "This statement changed since you opened it. The page now shows the latest version. Check it and try again.",
   INVALID_TRANSITION: "That step is not allowed from the current state.",
   VALIDATION_ERROR: "Review the fields and try again.",
-  TRANSITION_BLOCKED: "The statement is blocked. Nothing was changed. The blockers are listed on this page.",
+  TRANSITION_BLOCKED: "The statement is blocked. Nothing was changed. The blockers are listed on this page. If reported payments are awaiting verification, verify or reject them, or tick the confirmation to approve without them.",
   IDEMPOTENCY_CONFLICT: "That request was already used with different details. Reload and try again.",
   FORBIDDEN: "You do not have access to do that.",
   BLOCKED: "No statement was created because the calculation is blocked. The blockers are listed below.",

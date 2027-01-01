@@ -90,7 +90,7 @@ export async function recomputeSettlementAction(data: FormData): Promise<void> {
 export async function approveSettlementAction(data: FormData): Promise<void> {
   const id = idOf(data, "settlementId");
   return run(detail(id), "approved", (staff) =>
-    approveSettlement(getDb(), staff, id, { expectedVersion: whole(text(data, "expectedVersion")), expectedInputHash: text(data, "expectedInputHash") }, { idempotencyKey: idempotencyKey(data) }),
+    approveSettlement(getDb(), staff, id, { expectedVersion: whole(text(data, "expectedVersion")), expectedInputHash: text(data, "expectedInputHash"), acknowledgeReportedPayments: data.get("acknowledgeReportedPayments") === "on" }, { idempotencyKey: idempotencyKey(data) }),
   );
 }
 

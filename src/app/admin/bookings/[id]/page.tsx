@@ -541,6 +541,20 @@ export default async function BookingDetailPage({ params, searchParams }: { para
             {FINANCIAL_WORDS[ops.cancellation.financialHandling] ?? ops.cancellation.financialHandling}
             {ops.cancellation.amountPesewas ? ` ${formatGhs(ops.cancellation.amountPesewas)}` : ""} · reason: {ops.cancellation.reason}
           </p>
+          {ops.cancellation.refundTracking ? (
+            <p
+              role={ops.cancellation.refundTracking.state === "SETTLED" ? "status" : "alert"}
+              data-testid="refund-reminder"
+              data-state={ops.cancellation.refundTracking.state}
+              className="mt-2 rounded-lg border-2 border-midnight bg-white p-3 font-semibold"
+            >
+              {ops.cancellation.refundTracking.state === "SETTLED"
+                ? `The ${ops.cancellation.refundTracking.kind === "CREDIT" ? "credit" : "refund"} records match the declared ${formatGhs(ops.cancellation.refundTracking.declaredPesewas)}.`
+                : ops.cancellation.refundTracking.state === "EXCEEDS"
+                  ? `The recorded ${ops.cancellation.refundTracking.kind === "CREDIT" ? "credits" : "refunds"} (${formatGhs(ops.cancellation.refundTracking.recordedPesewas)}) are more than the declared ${formatGhs(ops.cancellation.refundTracking.declaredPesewas)}. Review the invoice adjustments.`
+                  : `Reminder: record the ${ops.cancellation.refundTracking.kind === "CREDIT" ? "credit" : "refund"} on the invoice. ${formatGhs(ops.cancellation.refundTracking.outstandingPesewas)} of the declared ${formatGhs(ops.cancellation.refundTracking.declaredPesewas)} is not yet recorded. Nothing is paid by this system.`}
+            </p>
+          ) : null}
           <p data-testid="cancellation-release" className="mt-1">
             Dates released from {ops.cancellation.releaseFrom}: {ops.cancellation.releasedReservations} reservation(s) released, {ops.cancellation.keptReservations} kept committed. History is kept.
           </p>

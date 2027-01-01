@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { selectAntiSpamAdapter, selectEmailAdapter, TestAdapterInProductionError } from "./adapters";
-import { EnvError, getAppEnv, isPilotPortalEnabled, parseEnv } from "./env";
+import { creativeApproveRequiresDifferentStaff, EnvError, getAppEnv, isPilotPortalEnabled, parseEnv, paymentVerifyRequiresDifferentStaff } from "./env";
 import { getPublicEnv } from "./public-env";
 
 const secret = (c: string) => c.repeat(40);
@@ -68,10 +68,18 @@ describe("env defaults fail closed", () => {
 
   it("allows the pilot portal flag outside production only", () => {
     for (const APP_ENV of ["development", "test", "preview"]) {
-      expect(parseEnv({ APP_ENV, ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
+      expect(parseEnv({ APP_ENV, ENABLE_PILOT_PORTAL: "true", RATE_LIMIT_HMAC_SECRET: "r".repeat(40) }).ENABLE_PILOT_PORTAL).toBe(true);
     }
     expect(parseEnv({ ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
     expect(() => parseEnv({ ...productionBase, ...emailReady, ENABLE_PILOT_PORTAL: "true" })).toThrow(/ENABLE_PILOT_PORTAL.*B12/);
+  });
+
+  it("a preview with the portal on requires the rate limit secret, which must differ from the auth secret", () => {
+    expect(() => parseEnv({ APP_ENV: "preview", ENABLE_PILOT_PORTAL: "true" })).toThrow(/RATE_LIMIT_HMAC_SECRET.*required/);
+    expect(() => parseEnv({ APP_ENV: "preview", ENABLE_PILOT_PORTAL: "true", BETTER_AUTH_SECRET: "s".repeat(40), RATE_LIMIT_HMAC_SECRET: "s".repeat(40) })).toThrow(/must differ/);
+    // Flag off: nothing is required. Development and test keep working without the secret (limits are skipped there by design).
+    expect(parseEnv({ APP_ENV: "preview" }).ENABLE_PILOT_PORTAL).toBe(false);
+    expect(parseEnv({ APP_ENV: "development", ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
   });
 
   it("isPilotPortalEnabled fails closed", () => {
@@ -139,7 +147,7 @@ describe("preview environment", () => {
   });
 
   it("defaults the pilot portal off and allows it when explicitly enabled", () => {
-    expect(parseEnv({ ...previewBase, ENABLE_PILOT_PORTAL: "true" }).ENABLE_PILOT_PORTAL).toBe(true);
+    expect(parseEnv({ ...previewBase, ENABLE_PILOT_PORTAL: "true", RATE_LIMIT_HMAC_SECRET: "r".repeat(40) }).ENABLE_PILOT_PORTAL).toBe(true);
     expect(parseEnv(previewBase).ENABLE_PILOT_PORTAL).toBe(false);
   });
 
@@ -224,5 +232,27 @@ describe("public env", () => {
     ];
     for (const name of serverNames) expect(source).not.toContain(name);
     expect(source).not.toMatch(/import\s+["']server-only["']/);
+  });
+});
+
+describe("strict maker-checker flags (ADR 0014)", () => {
+  it("default to false and are true only for the literal string true", () => {
+    const env = parseEnv({});
+    expect(env.PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF).toBe(false);
+    expect(env.CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF).toBe(false);
+    expect(paymentVerifyRequiresDifferentStaff({})).toBe(false);
+    expect(creativeApproveRequiresDifferentStaff({})).toBe(false);
+    for (const value of ["TRUE", "1", "yes", "", "false"]) {
+      expect(paymentVerifyRequiresDifferentStaff({ PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF: value })).toBe(false);
+      expect(creativeApproveRequiresDifferentStaff({ CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF: value })).toBe(false);
+    }
+    expect(paymentVerifyRequiresDifferentStaff({ PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF: "true" })).toBe(true);
+    expect(creativeApproveRequiresDifferentStaff({ CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF: "true" })).toBe(true);
+  });
+
+  it("are accepted in every APP_ENV, including production", () => {
+    const strict = { PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF: "true", CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF: "true" };
+    expect(parseEnv({ ...productionBase, ...emailReady, ...strict }).PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF).toBe(true);
+    expect(parseEnv({ APP_ENV: "preview", ...strict }).CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF).toBe(true);
   });
 });

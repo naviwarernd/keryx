@@ -353,6 +353,11 @@ export async function approveSettlement(db: Database, ctx: Ctx, id: string, inpu
     if (computed.calculation.inputHash !== row.inputHash || computed.calculation.inputHash !== d.expectedInputHash) {
       throw new AdminError("TRANSITION_BLOCKED", "The inputs changed since this draft was computed. Nothing was approved.", { inputs: "Recompute the draft, review the new figures, then approve." });
     }
+    // REPORTED payments are not counted and never block, but approving over them needs an explicit acknowledgement (ADR 0014).
+    const reportedPayments = computed.calculation.warnings.filter((w) => w.code === "PAYMENT_AWAITING_VERIFICATION").length;
+    if (reportedPayments > 0 && d.acknowledgeReportedPayments !== true) {
+      throw new AdminError("TRANSITION_BLOCKED", "Reported payments are awaiting verification. Nothing was approved.", { reportedPayments: "Verify or reject them, or confirm that you approve without them." });
+    }
     const prior = (row.snapshot as SettlementSnapshot | null)?.revisionReason;
     const updated = await repo.updateSettlement(tx, id, row.version, {
       ...rowValues(computed),
@@ -368,7 +373,7 @@ export async function approveSettlement(db: Database, ctx: Ctx, id: string, inpu
       entityType: "settlement",
       entityId: id,
       action: "SETTLEMENT_APPROVED",
-      metadata: { siteId: row.siteId, revision: row.revision, hostAgreementId: updated.hostAgreementId!, shareBps: updated.shareBps, amountDuePesewas: String(updated.amountDuePesewas), inputHash: updated.inputHash!, calculatorVersion: updated.calculatorVersion!, includedPayments: computed.calculation.includedPaymentIds.length, netRemainingPesewas: (BigInt(updated.amountDuePesewas) - (await repo.previouslyPaid(tx, updated))).toString(), version: updated.version },
+      metadata: { siteId: row.siteId, revision: row.revision, hostAgreementId: updated.hostAgreementId!, shareBps: updated.shareBps, amountDuePesewas: String(updated.amountDuePesewas), inputHash: updated.inputHash!, calculatorVersion: updated.calculatorVersion!, includedPayments: computed.calculation.includedPaymentIds.length, reportedPaymentsAcknowledged: reportedPayments, netRemainingPesewas: (BigInt(updated.amountDuePesewas) - (await repo.previouslyPaid(tx, updated))).toString(), version: updated.version },
       requestId: options.requestId,
     });
     return toSettlementDto(updated, site.internalName);
@@ -453,7 +458,7 @@ export async function getSettlement(db: Database, ctx: Ctx, id: string): Promise
     let live: SettlementDetail["live"] = null;
     if (row.status === "DRAFT" && site) {
       const c = await compute(tx, site, monthOf(row.periodStart));
-      live = { inputHash: c.calculation.inputHash, status: c.calculation.status, blockers: c.calculation.blockers, stale: c.calculation.inputHash !== row.inputHash };
+      live = { inputHash: c.calculation.inputHash, status: c.calculation.status, blockers: c.calculation.blockers, reportedPayments: c.calculation.warnings.filter((w) => w.code === "PAYMENT_AWAITING_VERIFICATION").length, stale: c.calculation.inputHash !== row.inputHash };
     }
     return {
       settlement: toSettlementDto(row, site?.internalName ?? null),

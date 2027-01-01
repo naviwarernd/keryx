@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-type State = { kind: "idle" } | { kind: "pending" } | { kind: "done"; reference: string } | { kind: "error"; message: string };
+type State = { kind: "idle" } | { kind: "pending" } | { kind: "done"; reference: string } | { kind: "open"; reference: string } | { kind: "error"; message: string };
 
 /**
  * Renewal request. Creates a lead for Keryx to follow up; it is not a booking, a hold or a commitment. One Idempotency-Key is kept per
@@ -34,8 +34,11 @@ export function RenewalForm({ bookingId }: { bookingId: string }) {
         body: JSON.stringify(body),
         cache: "no-store",
       });
-      const json = (await response.json().catch(() => ({}))) as { data?: { reference?: string }; error?: { message?: string; fields?: Record<string, string> } };
+      const json = (await response.json().catch(() => ({}))) as { data?: { reference?: string }; error?: { code?: string; message?: string; fields?: Record<string, string> } };
       if (response.ok && json.data?.reference) return setState({ kind: "done", reference: json.data.reference });
+      if (response.status === 409 && json.error?.code === "RENEWAL_ALREADY_OPEN") {
+        return setState({ kind: "open", reference: json.error.fields?.reference ?? "" });
+      }
       if (response.status === 422) {
         key.current = "";
         setFields(json.error?.fields ?? {});
@@ -56,25 +59,32 @@ export function RenewalForm({ bookingId }: { bookingId: string }) {
       </p>
     );
   }
+  if (state.kind === "open") {
+    return (
+      <p role="status" data-testid="renewal-open" className="rounded-lg border-2 border-midnight bg-white p-3 font-semibold">
+        A renewal request is already open for this campaign{state.reference ? ` (reference ${state.reference})` : ""}. Keryx will contact you about it. The details you just entered were not added.
+      </p>
+    );
+  }
   const busy = state.kind === "pending";
   const inputClass = "touch-target block w-full rounded-md border-2 border-midnight/50 bg-white px-3 py-2 text-midnight";
   return (
     <form onSubmit={submit} aria-label="Request a renewal" className="space-y-3" noValidate>
       <div>
         <label htmlFor="renewal-brief" className="mb-1 block text-sm font-semibold">What would you like to run next? (optional)</label>
-        <textarea id="renewal-brief" name="brief" rows={3} maxLength={1500} className={inputClass} aria-invalid={fields.brief ? true : undefined} />
-        {fields.brief ? <p className="text-sm font-semibold">{fields.brief}</p> : null}
+        <textarea id="renewal-brief" name="brief" rows={3} maxLength={1500} className={inputClass} aria-invalid={fields.brief ? true : undefined} aria-describedby={fields.brief ? "renewal-brief-error" : undefined} />
+        {fields.brief ? <p id="renewal-brief-error" className="text-sm font-semibold">{fields.brief}</p> : null}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor="renewal-start" className="mb-1 block text-sm font-semibold">Preferred start (optional)</label>
-          <input id="renewal-start" name="start" type="date" className={inputClass} aria-invalid={fields.preferredStart ? true : undefined} />
-          {fields.preferredStart ? <p className="text-sm font-semibold">{fields.preferredStart}</p> : null}
+          <input id="renewal-start" name="start" type="date" className={inputClass} aria-invalid={fields.preferredStart ? true : undefined} aria-describedby={fields.preferredStart ? "renewal-start-error" : undefined} />
+          {fields.preferredStart ? <p id="renewal-start-error" className="text-sm font-semibold">{fields.preferredStart}</p> : null}
         </div>
         <div>
           <label htmlFor="renewal-end" className="mb-1 block text-sm font-semibold">Preferred end, exclusive (optional)</label>
-          <input id="renewal-end" name="end" type="date" className={inputClass} aria-invalid={fields.preferredEndExclusive ? true : undefined} />
-          {fields.preferredEndExclusive ? <p className="text-sm font-semibold">{fields.preferredEndExclusive}</p> : null}
+          <input id="renewal-end" name="end" type="date" className={inputClass} aria-invalid={fields.preferredEndExclusive ? true : undefined} aria-describedby={fields.preferredEndExclusive ? "renewal-end-error" : undefined} />
+          {fields.preferredEndExclusive ? <p id="renewal-end-error" className="text-sm font-semibold">{fields.preferredEndExclusive}</p> : null}
         </div>
       </div>
       <div className="flex items-start gap-2">

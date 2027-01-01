@@ -43,7 +43,12 @@ export type GatePortDto = {
 
 export type ScheduleDto = { operatingWindow: string; loopDescription: string | null; deviceReference: string; recordedBy: string; updatedAt: Date; version: number };
 export type ActivationDto = { activatedAt: Date; confirmedBy: string; evidenceNote: string };
-export type CancellationDto = { reason: string; financialHandling: string; amountPesewas: string | null; releaseFrom: string; releasedReservations: number; keptReservations: number; cancelledBy: string; createdAt: Date };
+/**
+ * Reminder only (ADR 0009, ADR 0014): the cancellation decision stores a declared amount and the refund or credit is recorded separately as a payment adjustment.
+ * OUTSTANDING until the recorded adjustments of the matching kind equal the declared amount; EXCEEDS if they total more. Nothing is blocked and no money moves.
+ */
+export type RefundTrackingDto = { kind: "REFUND" | "CREDIT"; declaredPesewas: string; recordedPesewas: string; outstandingPesewas: string; state: "OUTSTANDING" | "SETTLED" | "EXCEEDS" };
+export type CancellationDto = { refundTracking: RefundTrackingDto | null; reason: string; financialHandling: string; amountPesewas: string | null; releaseFrom: string; releasedReservations: number; keptReservations: number; cancelledBy: string; createdAt: Date };
 
 export type IncidentDto = {
   id: string;

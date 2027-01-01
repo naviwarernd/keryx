@@ -57,6 +57,11 @@ const envSchema = z
     CREATIVE_QUARANTINE_RETENTION_DAYS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(365).default(14)),
     // Lifetime of a scoped direct-upload token in seconds.
     CREATIVE_UPLOAD_TOKEN_TTL_SECONDS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(60).max(900).default(600)),
+    // Strict maker-checker (ADR 0014). Default false so a one-ADMIN pilot still works; recommended true in production once a second ADMIN exists.
+    // PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF: the staff user who reported a payment cannot verify it.
+    PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF: flag,
+    // CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF: the staff user who overrode a scan for a creative cannot approve that creative.
+    CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF: flag,
   })
   .superRefine((env, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -66,6 +71,15 @@ const envSchema = z
     // Production keeps it off until B12 and explicit founder approval (see docs/adr/0007).
     if (env.ENABLE_PILOT_PORTAL && production) {
       fail("ENABLE_PILOT_PORTAL", "must be false in production until B12 and founder approval");
+    }
+
+    // Portal and admin write limits are keyed by an HMAC and silently skipped without this secret (checkAdminRateLimit). A deployed preview with
+    // the portal on must not run unthrottled, so the secret is required there (found by the B11 rate limit tests; ADR 0014).
+    if (env.ENABLE_PILOT_PORTAL && env.APP_ENV === "preview" && !env.RATE_LIMIT_HMAC_SECRET) {
+      fail("RATE_LIMIT_HMAC_SECRET", "required when ENABLE_PILOT_PORTAL=true in preview (portal and admin write rate limits depend on it)");
+    }
+    if (env.ENABLE_PILOT_PORTAL && env.BETTER_AUTH_SECRET && env.RATE_LIMIT_HMAC_SECRET === env.BETTER_AUTH_SECRET) {
+      fail("RATE_LIMIT_HMAC_SECRET", "must differ from BETTER_AUTH_SECRET");
     }
 
     // Previews never deliver live email: they may hold test data and share no real recipients.
@@ -201,4 +215,14 @@ export function getCreativeStorageMode(source: Record<string, string | undefined
   if (raw === "vercel-blob") return "vercel-blob";
   if (raw === "test" && (appEnv === "development" || appEnv === "test")) return "test";
   return "invalid";
+}
+
+/** Strict maker-checker for payments. True only for the literal "true"; fails closed to the lenient default otherwise (ADR 0014). */
+export function paymentVerifyRequiresDifferentStaff(source: Record<string, string | undefined> = process.env): boolean {
+  return flag.parse(source.PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF) === true;
+}
+
+/** Strict separation for creatives: the admin who overrode a scan cannot also approve that file. True only for the literal "true" (ADR 0014). */
+export function creativeApproveRequiresDifferentStaff(source: Record<string, string | undefined> = process.env): boolean {
+  return flag.parse(source.CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF) === true;
 }

@@ -133,9 +133,16 @@ describe("renewal request", () => {
     const conflict = await post(owner.cookie, b.bookingId, body({ brief: "different" }), k);
     expect(conflict.status).toBe(409);
     expect((await json(conflict)).error?.code).toBe("IDEMPOTENCY_CONFLICT");
-    const other = await json(await post(owner.cookie, b.bookingId, body(), key()));
-    expect(other.data?.reference).toBe(first.data?.reference);
+    // Another key while the first lead is open is a typed 409 that names the open reference, never a misleading success (ADR 0014).
+    const idemBefore = (await q(`SELECT count(*)::int n FROM idempotency WHERE scope LIKE 'portal.renewal:%'`)).rows[0].n;
+    const otherRes = await post(owner.cookie, b.bookingId, body({ brief: "A brand new brief that must not be lost silently" }), key());
+    expect(otherRes.status).toBe(409);
+    const other = await json(otherRes);
+    expect(other.data).toBeUndefined();
+    expect(other.error).toMatchObject({ code: "RENEWAL_ALREADY_OPEN", fields: { reference: first.data?.reference } });
     expect(await leadsOf(b.bookingId)).toHaveLength(1);
+    // The refused request leaves no idempotency claim behind, so a retry gets the same typed answer.
+    expect((await q(`SELECT count(*)::int n FROM idempotency WHERE scope LIKE 'portal.renewal:%'`)).rows[0].n).toBe(idemBefore);
     // Once staff has closed the first lead, a new renewal request is a new lead.
     await q(`UPDATE lead SET state = 'LOST', state_reason = 'SYNTHETIC' WHERE source_booking_id = $1`, [b.bookingId]);
     const next = await json(await post(owner.cookie, b.bookingId, body(), key()));
@@ -152,13 +159,19 @@ describe("renewal request", () => {
     const sameKey = key();
     // Straight to the service: the route test helper shares one request-header slot, so cookies cannot be mixed concurrently.
     const run = (userId: string, k: string) => requestRenewal(db, { userId, organizationId: b.orgId }, b.bookingId, body(), { idempotencyKey: k });
-    const results = await Promise.all([
+    const settled = await Promise.allSettled([
       ...Array.from({ length: 4 }, () => run(owner.id, sameKey)),
       ...Array.from({ length: 4 }, () => run(second.id, key())),
       ...Array.from({ length: 4 }, () => run(owner.id, key())),
     ]);
-    expect(new Set(results.map((x) => x.reference)).size).toBe(1);
-    expect(results.filter((x) => !x.replayed)).toHaveLength(1);
+    const created = settled.filter((x) => x.status === "fulfilled" && !x.value.replayed);
+    expect(created).toHaveLength(1);
+    // Every other call either replays the winning key or gets the typed already-open error carrying the same reference.
+    const reference = (created[0] as PromiseFulfilledResult<{ reference: string }>).value.reference;
+    for (const x of settled) {
+      if (x.status === "fulfilled") expect(x.value.reference).toBe(reference);
+      else expect(x.reason).toMatchObject({ code: "RENEWAL_ALREADY_OPEN", fields: { reference } });
+    }
     expect(await leadsOf(b.bookingId)).toHaveLength(1);
     expect((await q(`SELECT count(*)::int n FROM outbox o JOIN lead l ON l.id::text = o.resource_id WHERE l.source_booking_id = $1`, [b.bookingId])).rows[0].n).toBe(1);
   });

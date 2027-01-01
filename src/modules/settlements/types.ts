@@ -216,7 +216,7 @@ export type SettlementDetail = {
   /** Amount due minus previously paid. Zero or negative means no payout is needed (an overpayment, when negative, is settled by hand). */
   netRemainingPesewas: string;
   /** DRAFT only: the result of recomputing now. `stale` is true when current inputs differ from the stored draft, so it must be recomputed before approval. */
-  live: { inputHash: string; status: "OK" | "BLOCKED"; blockers: Blocker[]; stale: boolean } | null;
+  live: { inputHash: string; status: "OK" | "BLOCKED"; blockers: Blocker[]; reportedPayments: number; stale: boolean } | null;
   revisions: Array<{ id: string; revision: number; status: SettlementStatus; amountDuePesewas: string }>;
   timeline: Array<{ id: string; action: string; actorId: string | null; metadata: unknown; occurredAt: string }>;
 };

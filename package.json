@@ -1,6 +1,6 @@
 {
   "name": "keryx-web",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "private": true,
   "description": "Keryx website and lead capture (Release A)",
   "engines": {
@@ -20,6 +20,7 @@
     "db:rehearse": "tsx scripts/rehearse-migrations.ts",
     "admin:bootstrap": "tsx --conditions react-server scripts/bootstrap-admin.ts",
     "test:integration": "tsx tests/integration/run.ts",
+    "test:stability": "tsx scripts/repeat-integration.ts",
     "test:e2e": "playwright test",
     "security:audit": "pnpm audit --prod --audit-level moderate",
     "security:secrets": "tsx scripts/scan-secrets.ts"

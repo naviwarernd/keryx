@@ -11,6 +11,9 @@ const catalogBaseURL = `http://127.0.0.1:${CATALOG_PORT}`;
 // Fourth app: APP_ENV=production, flags off, no database (scripts/e2e-production-server.ts). Request API only.
 const PRODUCTION_PORT = Number(process.env.E2E_PRODUCTION_PORT ?? 3103);
 const productionBaseURL = `http://127.0.0.1:${PRODUCTION_PORT}`;
+// Fifth app: the full pilot journey, leads, inventory and portal on, own build and own disposable PostgreSQL (scripts/e2e-pilot-server.ts).
+const PILOT_PORT = Number(process.env.E2E_PILOT_PORT ?? 3105);
+const pilotBaseURL = `http://127.0.0.1:${PILOT_PORT}`;
 
 // Optional: use an already installed Chromium (for example in a sandbox that cannot download browsers).
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined;
@@ -26,7 +29,7 @@ export default defineConfig({
     {
       // Flags off, no database: the disabled-mode suite.
       name: "chromium",
-      testIgnore: ["**/leads/**", "**/catalog/**", "**/production/**"],
+      testIgnore: ["**/leads/**", "**/catalog/**", "**/production/**", "**/pilot/**"],
       use: { ...devices["Desktop Chrome"], launchOptions: { executablePath } },
     },
     {
@@ -59,6 +62,12 @@ export default defineConfig({
       testMatch: "**/production/*.spec.ts",
       use: { ...devices["Desktop Chrome"], baseURL: productionBaseURL, launchOptions: { executablePath } },
     },
+    {
+      // Serial pilot journey and negative-path journeys on synthetic fixtures (test-only sessions, test storage adapter).
+      name: "chromium-pilot",
+      testMatch: "**/pilot/*.spec.ts",
+      use: { ...devices["Desktop Chrome"], baseURL: pilotBaseURL, launchOptions: { executablePath } },
+    },
   ],
   webServer: [{
     // Production build served with a non-production APP_ENV so noindex is asserted, and with all flags off.
@@ -88,6 +97,15 @@ export default defineConfig({
   {
     command: "pnpm exec tsx scripts/e2e-catalog-server.ts",
     url: catalogBaseURL,
+    timeout: 360_000,
+    reuseExistingServer: false,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
+    stdout: "pipe",
+    stderr: "pipe",
+  },
+  {
+    command: "pnpm exec tsx scripts/e2e-pilot-server.ts",
+    url: pilotBaseURL,
     timeout: 360_000,
     reuseExistingServer: false,
     gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },

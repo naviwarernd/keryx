@@ -95,6 +95,11 @@ test("staff records an agreement, creates a draft, sees breakdown and reconcilia
   await expect(page.getByTestId("manual-notice")).toContainText("No transfer is made by this system");
   await axeClean(page);
 
+  // The fixture holds a REPORTED payment: approval is refused until it is acknowledged (ADR 0014).
+  await page.getByRole("button", { name: "Approve statement" }).click();
+  await expect(page.getByTestId("settlement-error")).toBeVisible();
+  await expect(page.getByTestId("settlement-status")).toContainText("Draft");
+  await page.getByLabel(/reported payment\(s\) are awaiting verification/).check();
   await page.getByRole("button", { name: "Approve statement" }).click();
   await expect(page.getByTestId("settlement-notice")).toContainText("Statement approved");
   await expect(page.getByTestId("settlement-status")).toContainText("Approved");

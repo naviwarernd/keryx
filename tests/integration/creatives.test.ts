@@ -166,9 +166,21 @@ describe("completion: inspection, scan and quarantine", () => {
     const { sha256Hex } = await import("../../src/modules/creatives/pure");
     expect(v.sha256).toBe(sha256Hex(png));
     expect(v.rights_ack_text_version).toBeTruthy();
-    // Completing again is idempotent and creates no second version.
-    const again = await svc.completeUpload(db(), claim(owner), fx.bookingId, { assetId: dto.fileAssetId, rightsAcknowledged: true }, {}, deps());
-    expect(again.id).toBe(dto.id);
+    // Completion is single-use (ADR 0014): a second complete is rejected and creates no second version.
+    const again = await errOf(svc.completeUpload(db(), claim(owner), fx.bookingId, { assetId: dto.fileAssetId, rightsAcknowledged: true }, {}, deps()));
+    expect(again.code).toBe("INVALID_TRANSITION");
+    expect((await q(`SELECT count(*)::int n FROM creative_version WHERE file_asset_id = $1`, [dto.fileAssetId])).rows[0].n).toBe(1);
+  });
+
+  it("a reused upload token cannot overwrite the stored object, before or after completion, and the version hash stays valid", async () => {
+    const png = makePng(12, 12);
+    const { dto, t } = await upload(png);
+    const evil = makePng(50, 50);
+    const reuse = store.clientUpload({ token: t.token, assetId: t.assetId, organizationId: fx.orgId, storageKey: t.storageKey, bytes: evil, now: T0 });
+    expect(reuse).toEqual({ ok: false, reason: "ALREADY_UPLOADED" });
+    const { sha256Hex } = await import("../../src/modules/creatives/pure");
+    expect(sha256Hex(Buffer.from((await store.read(t.storageKey, 10 * 1024 * 1024))!))).toBe(sha256Hex(png));
+    expect((await q(`SELECT sha256 FROM creative_version WHERE id = $1`, [dto.id])).rows[0].sha256).toBe(sha256Hex(png));
   });
 
   it("accepts a JPEG and numbers versions per scope; a newer upload supersedes an older IN_REVIEW version", async () => {
@@ -311,6 +323,27 @@ describe("scan gate: no release from quarantine without a clean scan or an audit
     expect(JSON.stringify(audit)).not.toMatch(/SYNTHETIC/);
     // Once released it cannot be overridden again.
     expect((await errOf(svc.overrideScan(db(), staff, quarantined.id, { expectedVersion: out.version, reason: "SYNTHETIC again" }, {}, deps()))).code).toBe("INVALID_TRANSITION");
+  });
+
+  it("strict mode: the admin who overrode a scan cannot approve that file, another admin can; with the flag off the same admin still can", async () => {
+    const strict = { ...deps(rtNoScan), requireDifferentApprover: true };
+    const lenient = { ...deps(rtNoScan), requireDifferentApprover: false };
+    const approve = (v: { version: number }) => ({ decision: "APPROVE", expectedVersion: v.version, regulatoryClearanceRef: "NOT_APPLICABLE" });
+    const mk = async () => {
+      const dto = (await upload(makePng(14, 14), { runtime: rtNoScan })).dto;
+      return svc.overrideScan(db(), { userId: admin.id }, dto.id, { expectedVersion: dto.version, reason: "SYNTHETIC scanner unavailable" }, {}, lenient);
+    };
+    const one = await mk();
+    const before = (await q(`SELECT status, version FROM creative_version WHERE id = $1`, [one.id])).rows[0];
+    const denied = await errOf(svc.reviewCreative(db(), { userId: admin.id }, one.id, approve(one), {}, strict));
+    expect(denied.code).toBe("FORBIDDEN");
+    expect((await q(`SELECT status, version FROM creative_version WHERE id = $1`, [one.id])).rows[0]).toEqual(before);
+    expect((await svc.reviewCreative(db(), { userId: otherAdmin.id }, one.id, approve(one), {}, strict)).status).toBe("APPROVED");
+    const two = await mk();
+    expect((await svc.reviewCreative(db(), { userId: admin.id }, two.id, approve(two), {}, lenient)).status).toBe("APPROVED");
+    // A file with a clean scan was never overridden, so strict mode does not stop its reviewer.
+    const clean = (await upload(makePng(15, 15))).dto;
+    expect((await svc.reviewCreative(db(), { userId: admin.id }, clean.id, approve(clean), {}, { ...deps(), requireDifferentApprover: true })).status).toBe("APPROVED");
   });
 
   it("an override refuses bytes that no longer match the recorded hash", async () => {

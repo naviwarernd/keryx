@@ -89,6 +89,24 @@ describe("draft, recompute and approval", () => {
     await expect(create(f.siteId)).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
   });
 
+  it("approving over a REPORTED payment needs an explicit acknowledgement, which is audited as a count only", async () => {
+    const f = await basic();
+    await reportedPayment(database.pool, f.invoiceId, 777);
+    const d = (await create(f.siteId)).data.settlement!;
+    const detail = await svc.getSettlement(db(), ctx(), d.id);
+    expect(detail.live).toMatchObject({ reportedPayments: 1 });
+    for (const extra of [{}, { acknowledgeReportedPayments: false }]) {
+      await expect(svc.approveSettlement(db(), ctx(), d.id, { expectedVersion: d.version, expectedInputHash: d.inputHash, ...extra }, {}, { now: AFTER })).rejects.toMatchObject({ code: "TRANSITION_BLOCKED", fields: { reportedPayments: expect.any(String) } });
+    }
+    expect((await q(`SELECT status FROM settlement WHERE id = $1`, [d.id])).rows[0].status).toBe("DRAFT");
+    expect((await q(`SELECT count(*)::int n FROM audit_event WHERE entity_id = $1 AND action = 'SETTLEMENT_APPROVED'`, [d.id])).rows[0].n).toBe(0);
+    const ok = await svc.approveSettlement(db(), ctx(), d.id, { expectedVersion: d.version, expectedInputHash: d.inputHash, acknowledgeReportedPayments: true }, {}, { now: AFTER });
+    expect(ok.data.status).toBe("APPROVED");
+    const meta = (await q(`SELECT metadata FROM audit_event WHERE entity_id = $1 AND action = 'SETTLEMENT_APPROVED'`, [d.id])).rows[0].metadata;
+    expect(meta).toMatchObject({ reportedPaymentsAcknowledged: 1 });
+    // No reported payment: no acknowledgement is needed (covered by every other approval in this file).
+  });
+
   it("recompute follows current facts and enforces expectedVersion", async () => {
     const f = await basic();
     const s = (await create(f.siteId)).data.settlement!;

@@ -37,6 +37,9 @@ export async function createEmptyDatabase(): Promise<TestDatabase> {
   }
   const url = withDatabase(adminUrl(), name);
   const pool = new Pool({ connectionString: url, max: 10 });
+  // DROP DATABASE ... WITH (FORCE) terminates any session still open (SQLSTATE 57P01). An idle client
+  // that reports that must not become an unhandled 'error' event and fail an otherwise green file.
+  pool.on("error", () => undefined);
   return {
     url,
     name,

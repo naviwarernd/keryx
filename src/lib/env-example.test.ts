@@ -47,5 +47,10 @@ describe(".env example files match the env.ts contract", () => {
       expect(text).toMatch(/^ENABLE_PUBLIC_LEADS=false$/m);
       expect(text).toMatch(/^ENABLE_PILOT_PORTAL=false$/m);
     }
+    // Strict maker-checker: off in the lenient templates, recommended on in production (ADR 0014).
+    expect(preview).toMatch(/^PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF=false$/m);
+    expect(production).toMatch(/^PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF=true$/m);
+    expect(production).toMatch(/^CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF=true$/m);
+    expect(readFileSync(".env.example", "utf8")).toMatch(/^PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF=false$/m);
   });
 });

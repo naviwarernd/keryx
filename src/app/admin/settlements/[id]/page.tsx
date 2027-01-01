@@ -185,6 +185,12 @@ export default async function SettlementDetailPage({ params, searchParams }: { p
                 <input type="hidden" name="expectedVersion" value={s.version} />
                 <input type="hidden" name="expectedInputHash" value={s.inputHash ?? ""} />
                 <input type="hidden" name="idempotencyKey" value={keys.approve} />
+                {live && live.reportedPayments > 0 ? (
+                  <div className="mb-3 flex max-w-md items-start gap-2" data-testid="reported-ack">
+                    <input id="ack-reported" name="acknowledgeReportedPayments" type="checkbox" className="mt-1 h-5 w-5" />
+                    <label htmlFor="ack-reported">{live.reportedPayments} reported payment(s) are awaiting verification and are not counted. I approve this statement without them.</label>
+                  </div>
+                ) : null}
                 <button type="submit" className={primaryButtonClass}>Approve statement</button>
               </form>
             ) : <p data-testid="approve-unavailable" className="self-center">Approval is not available until the draft matches current records and nothing blocks it.</p>}

@@ -40,7 +40,9 @@
     ".next-e2e-catalog/types/**/*.ts",
     ".next-e2e-catalog/dev/types/**/*.ts",
     ".next-e2e-production/types/**/*.ts",
-    ".next-e2e-production/dev/types/**/*.ts"
+    ".next-e2e-production/dev/types/**/*.ts",
+    ".next-e2e-pilot/types/**/*.ts",
+    ".next-e2e-pilot/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

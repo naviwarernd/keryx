@@ -200,7 +200,8 @@ class IdempotencyLost extends Error {}
 /**
  * Renewal request: creates a LEAD (source portal_renewal, linked to the booking) and nothing else. It never creates a quote, hold, reservation or booking.
  * ADVERTISER_ADMIN only, own LIVE or COMPLETED booking. The Idempotency-Key replays the stored result; a different payload under the same key is a 409.
- * A request while an unfinished renewal lead exists for the booking returns that lead (replayed), so concurrent requests with different keys still make one lead.
+ * A new request (different key) while an unfinished renewal lead exists for the booking fails with the typed 409 RENEWAL_ALREADY_OPEN and the open reference, so
+ * concurrent requests still make one lead and the member is never told a dropped brief was received. The same key replays its stored result.
  * The owner notification is the existing LEAD_CREATED event: reference and type only, never the brief.
  */
 export async function requestRenewal(db: Database, member: MemberClaim, bookingId: string, input: unknown, options: Options & { idempotencyKey: string | null }, deps: PortalDeps = {}): Promise<RenewalOutcome> {
@@ -252,20 +253,16 @@ export async function requestRenewal(db: Database, member: MemberClaim, bookingI
       const claimId = await claimIdempotency(tx, { scope, key, payloadHash: digest, now, expiresAt: new Date(now.getTime() + IDEMPOTENCY_TTL_MS) });
       if (!claimId) throw new IdempotencyLost();
       const open = await repo.openRenewalLead(tx, bookingId);
-      let reference: string;
-      let replayed = false;
-      if (open) {
-        reference = open.reference;
-        replayed = true;
-      } else {
-        const values = { ...toLeadValues(payload, fresh.area ?? undefined, now), source: "portal_renewal" as const, sourceBookingId: bookingId };
-        const created = await insertLead(tx, values, generateReference);
-        await enqueueOutbox(tx, { eventKey: `lead.created:${created.id}`, kind: "LEAD_CREATED", resourceId: created.id, recipientType: "STAFF" });
-        await recordAuditEvent(tx, { actorType: "USER", actorId: member.userId, entityType: "lead", entityId: created.id, action: "PORTAL_RENEWAL_REQUESTED", metadata: { source: "portal_renewal", bookingId }, requestId: options.requestId });
-        reference = created.reference;
-      }
+      // A different key while an unfinished renewal lead exists is NOT a success: the new brief is not stored, so say so (ADR 0014).
+      // The key claim rolls back with this transaction, so a retry gets the same answer.
+      if (open) throw new AdminError("RENEWAL_ALREADY_OPEN", "A renewal request is already open for this campaign. Keryx will contact you about it. The details you just sent were not added.", { reference: open.reference });
+      const values = { ...toLeadValues(payload, fresh.area ?? undefined, now), source: "portal_renewal" as const, sourceBookingId: bookingId };
+      const created = await insertLead(tx, values, generateReference);
+      await enqueueOutbox(tx, { eventKey: `lead.created:${created.id}`, kind: "LEAD_CREATED", resourceId: created.id, recipientType: "STAFF" });
+      await recordAuditEvent(tx, { actorType: "USER", actorId: member.userId, entityType: "lead", entityId: created.id, action: "PORTAL_RENEWAL_REQUESTED", metadata: { source: "portal_renewal", bookingId }, requestId: options.requestId });
+      const reference = created.reference;
       await completeIdempotency(tx, claimId, 201, { data: { reference, received: true } });
-      return { reference, received: true as const, replayed };
+      return { reference, received: true as const, replayed: false };
     });
   } catch (error) {
     if (error instanceof IdempotencyLost) {

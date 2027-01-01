@@ -9,6 +9,22 @@ const SECRET_NAMES = [
   "DATABASE_URL", "DATABASE_MIGRATION_URL", "BETTER_AUTH_SECRET", "RESEND_API_KEY", "TURNSTILE_SECRET_KEY",
   "RATE_LIMIT_HMAC_SECRET", "CRON_SECRET", "GOOGLE_CLIENT_SECRET", "BLOB_READ_WRITE_TOKEN", "BLOB_WEBHOOK_PUBLIC_KEY",
 ];
+// Release B (B11): environment names, server-only identifiers and private column names that must never reach a browser bundle. The portal and admin
+// client components (creative upload, renewal, invitation, delivery import, evidence upload) are in these chunks; the server modules behind them are not.
+const RELEASE_B_ENV_NAMES = [
+  "ENABLE_PILOT_PORTAL", "CREATIVE_STORAGE_MODE", "CREATIVE_ALLOW_MP4", "CREATIVE_QUARANTINE_RETENTION_DAYS", "CREATIVE_UPLOAD_TOKEN_TTL_SECONDS", "BLOB_STORE_ID",
+  "PAYMENT_VERIFY_REQUIRES_DIFFERENT_STAFF", "CREATIVE_APPROVE_REQUIRES_DIFFERENT_STAFF",
+];
+const RELEASE_B_SERVER_IDENTIFIERS = [
+  "MemoryMediaStore", "createUploadTarget", "clientUpload", "assertActiveAdmin", "guardStaffRoute", "checkAdminRateLimit", "pg_advisory_xact_lock", "requireMember", "resolveMemberAccess",
+  "purgeExpiredAssets", "expireDueHoldsSystem", "recordAuditEvent", "getCreativeRuntime",
+];
+const PRIVATE_COLUMNS = [
+  "storage_key", "scan_override_reason", "clearance_ref", "normalized_reference", "terms_snapshot", "tax_snapshot", "private_address", "private_contact", "billing_contact",
+  "allocation_rationale", "schedule_snapshot", "settlement_payout", "host_agreement", "external_reference",
+];
+// A marker that only exists in a Release B portal client component: proves the scan really covers the portal chunks and is not vacuous.
+const RELEASE_B_CLIENT_MARKERS = ["renewal-open"];
 const SERVER_MARKERS = ["drizzle", "postgres://", "postgresql://", "pg-pool", "pg-protocol", "node-postgres", "embedded-postgres"];
 // The last two are names only, read lazily by better-auth's client env helper. This project never sets them.
 const ALLOWED_PUBLIC = new Set(["NEXT_PUBLIC_AUTH_URL", "NEXT_PUBLIC_BETTER_AUTH_URL", "NEXT_PUBLIC_SITE_URL", "NEXT_PUBLIC_TURNSTILE_SITE_KEY", "NEXT_PUBLIC_WHATSAPP_NUMBER", "NEXT_PUBLIC_CONTACT_EMAIL"]);
@@ -45,6 +61,23 @@ for (const build of BUILDS) {
     for (const marker of SERVER_MARKERS) expect(text.toLowerCase(), `${marker} in ${build}`).not.toContain(marker);
     const publicNames = new Set(text.match(/NEXT_PUBLIC_[A-Z0-9_]+/g) ?? []);
     for (const name of publicNames) expect(ALLOWED_PUBLIC.has(name), `${name} is not an intended public variable`).toBe(true);
+  });
+}
+
+for (const build of BUILDS) {
+  test(`${build}/static holds Release B portal and admin client code but none of its server-side names`, () => {
+    test.skip(!existsSync(join(build, "static")), `${build} was not built`);
+    const { text } = scan(build);
+    for (const marker of RELEASE_B_CLIENT_MARKERS) expect(text, `${marker} missing: the Release B client chunks are not in ${build}, so this scan would prove nothing`).toContain(marker);
+    for (const name of RELEASE_B_ENV_NAMES) expect(text, `${name} in ${build}`).not.toContain(name);
+    for (const name of RELEASE_B_SERVER_IDENTIFIERS) expect(text, `${name} in ${build}`).not.toContain(name);
+    for (const name of PRIVATE_COLUMNS) expect(text, `${name} in ${build}`).not.toContain(name);
+  });
+
+  test(`${build}/static ships no browser source maps`, () => {
+    test.skip(!existsSync(join(build, "static")), `${build} was not built`);
+    const maps = [...files(join(build, "static"))].filter((f) => f.endsWith(".map"));
+    expect(maps, "browser source maps would publish source").toEqual([]);
   });
 }
 
