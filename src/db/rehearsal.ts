@@ -12,7 +12,8 @@ import { MIGRATIONS_FOLDER, runMigrations } from "./migrate";
  * Release A has two migrations: 0000 (schema) and 0001 (append-only and immutability triggers); together they are
  * the v0.11.0 schema. Release B adds 0002 (tables), 0003 (btree_gist, exclusion constraint, triggers), 0004 (inventory unit guard trigger) and 0005 (quote columns, state machine and draft-only line triggers). The
  * rehearsal covers (a) a full apply to an empty database, (b) 0000 to the latest with synthetic rows, and
- * (c) the real v0.11.0 upgrade (0000+0001 to latest) with synthetic rows, followed by backup and restore.
+ * (c) the real v0.11.0 upgrade (0000+0001 to latest, which now includes migrations 0002 to 0012) with synthetic Release A rows,
+ * then synthetic Release B rows beside them with constraint checks, followed by backup and restore when pg_dump exists.
  */
 
 export type RehearsalStep = { name: string; status: "ok" | "NOT VERIFIED"; detail?: string };
@@ -165,6 +166,31 @@ export async function insertSyntheticRows(pool: Pool): Promise<void> {
   await pool.query(`INSERT INTO audit_event (actor_type, entity_type, entity_id, action) VALUES ('SYSTEM', 'lead', $1, 'rehearsal.created')`, [leadId]);
 }
 
+/** Counts of the synthetic Release B rows written by insertSyntheticReleaseBRows. */
+export const SYNTHETIC_B_ROWS = { organization: 1, site: 1, placement: 1, inventory_unit: 1, quote: 1, quote_line: 2, reservation: 1 } as const;
+
+/**
+ * Synthetic Release B rows, written after the upgrade from v0.11.0 (raw SQL, labelled SYNTHETIC, no real data).
+ * Requires the staff user written by insertSyntheticRows. Returns the ids the constraint checks need.
+ */
+export async function insertSyntheticReleaseBRows(pool: Pool): Promise<{ unitId: string; lineIds: [string, string] }> {
+  const one = async (sql: string, params: unknown[] = []) => (await pool.query<{ id: string }>(sql, params)).rows[0]!.id;
+  const orgId = await one(`INSERT INTO organization (display_name) VALUES ('SYNTHETIC Rehearsal Org') RETURNING id`);
+  const siteId = await one(`INSERT INTO site (internal_name, public_title, slug, type_context, area, city) VALUES ('SYNTHETIC', 'SYNTHETIC', 'rehearsal-site', 'venue', 'Area', 'City') RETURNING id`);
+  const placementId = await one(`INSERT INTO placement (site_id, public_slug, format, public_title, capacity) VALUES ($1, 'rehearsal-placement', 'WALL', 'SYNTHETIC', 1) RETURNING id`, [siteId]);
+  const unitId = await one(`INSERT INTO inventory_unit (placement_id, unit_key, sellable) VALUES ($1, 'WALL-1', true) RETURNING id`, [placementId]);
+  const quoteId = await one(`INSERT INTO quote (organization_id, reference, created_by, subtotal_pesewas, tax_pesewas, total_pesewas) VALUES ($1, 'Q-REHEARS1', 'u_rehearsal', 2000, 0, 2000) RETURNING id`, [orgId]);
+  const line = `INSERT INTO quote_line (quote_id, placement_id, format, start_date, end_date, quantity, unit_rate_pesewas, media_pesewas, production_pesewas, discount_pesewas, tax_pesewas, amount_pesewas, scope_snapshot)
+    VALUES ($1, $2, 'WALL', '2031-01-01', '2031-01-08', 1, 1000, 1000, 0, 0, 0, 1000, '{"note":"SYNTHETIC"}') RETURNING id`;
+  const lineA = await one(line, [quoteId, placementId]);
+  const lineB = await one(line, [quoteId, placementId]);
+  await pool.query(
+    `INSERT INTO reservation (inventory_unit_id, quote_line_id, start_date, end_date, state, hold_expires_at) VALUES ($1, $2, '2031-01-01', '2031-01-08', 'HELD', '2099-01-01T00:00:00Z')`,
+    [unitId, lineA],
+  );
+  return { unitId, lineIds: [lineA, lineB] };
+}
+
 async function hasReservationExclusion(pool: Pool): Promise<boolean> {
   const result = await pool.query(`SELECT 1 FROM pg_constraint WHERE conname = 'reservation_active_exclusion' AND contype = 'x'`);
   return result.rowCount === 1;
@@ -294,6 +320,22 @@ export async function rehearseMigrations(adminUrl: string): Promise<RehearsalSte
     assert(await hasReservationExclusion(pool), "reservation_active_exclusion missing after the Release B upgrade");
     steps.push({ name: "upgrade v0.11.0 (0000+0001) to Release B with synthetic rows", status: "ok", detail: `rows preserved, ${RELEASE_B_TABLES.length} new tables empty, exclusion constraint and triggers present` });
 
+    // Re-running the migrator on an up-to-date database is a no-op, and Release B rows can then be written beside the Release A rows.
+    await runMigrations(url);
+    assert(JSON.stringify(await rowCounts(pool)) === JSON.stringify(after), "a second migrator run changed row counts");
+    const { unitId, lineIds } = await insertSyntheticReleaseBRows(pool);
+    const withB = await rowCounts(pool);
+    for (const [table, count] of Object.entries(before)) {
+      if (table in SYNTHETIC_B_ROWS) continue; // site and placement are Release A tables that the synthetic B fixture also writes to
+      assert(withB[table] === count, `Release A table ${table} changed while Release B rows were written`);
+    }
+    for (const [table, count] of Object.entries(SYNTHETIC_B_ROWS)) assert(withB[table] === count, `expected ${count} synthetic ${table} row(s)`);
+    assert(JSON.stringify((await pool.query(`SELECT reference, name, normalized_email FROM lead`)).rows) === JSON.stringify(beforeLead), "lead values changed after Release B rows were written");
+    assert((await sqlState(pool.query(`INSERT INTO reservation (inventory_unit_id, quote_line_id, start_date, end_date, state, hold_expires_at) VALUES ($1, $2, '2031-01-05', '2031-01-12', 'HELD', '2099-01-01T00:00:00Z')`, [unitId, lineIds[1]]))) === "23P01", "an overlapping hold must violate reservation_active_exclusion (btree_gist)");
+    assert((await sqlState(pool.query(`UPDATE quote SET status = 'ACCEPTED' WHERE reference = 'Q-REHEARS1'`))) === "23000", "quote state machine must refuse DRAFT to ACCEPTED");
+    assert((await sqlState(pool.query(`UPDATE lead SET reference = 'KX-CHANGED'`))) === "23000", "lead immutability trigger must still hold");
+    steps.push({ name: "seed synthetic Release B rows after the upgrade and verify constraints", status: "ok", detail: "Release A rows unchanged, btree_gist exclusion, quote state machine and lead immutability enforced" });
+
     // (d) Backup and restore.
     const restored = await withScratchDatabase(adminUrl, async (targetUrl, targetPool) => {
       if (!dumpAndRestore(url, targetUrl)) return null;
@@ -303,12 +345,12 @@ export async function rehearseMigrations(adminUrl: string): Promise<RehearsalSte
       return { same: JSON.stringify(counts) === JSON.stringify(source), triggers, exclusion: await hasReservationExclusion(targetPool) };
     });
     if (restored === null) {
-      steps.push({ name: "backup and restore (pg_dump to pg_restore)", status: "NOT VERIFIED", detail: "pg_dump unavailable (not on PATH or in the embedded-postgres bin)" });
+      steps.push({ name: "backup and restore (pg_dump to pg_restore)", status: "NOT VERIFIED", detail: "pg_dump and pg_restore are not on PATH and the embedded-postgres package ships only initdb, pg_ctl and postgres" });
     } else {
       assert(restored.same, "row counts differ after restore");
       assert(JSON.stringify(restored.triggers) === JSON.stringify(EXPECTED_TRIGGERS), "triggers missing after restore");
       assert(restored.exclusion, "reservation_active_exclusion missing after restore");
-      steps.push({ name: "backup and restore (pg_dump to pg_restore)", status: "ok", detail: "row counts, triggers and exclusion constraint match" });
+      steps.push({ name: "backup and restore (pg_dump to pg_restore)", status: "ok", detail: "Release A and synthetic Release B row counts, triggers and exclusion constraint match" });
     }
   });
 
