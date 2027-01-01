@@ -181,9 +181,9 @@ export async function createOrganization(page: Page, prefix = "Synthetic Org"): 
 }
 
 /** A published, eligible wall with its single unit created (open ended). Returns the fixture and the placement id. */
-export async function createSellableWall(page: Page, label?: string): Promise<{ fixture: Fixture; id: string }> {
+export async function createSellableWall(page: Page, label?: string, file: string = CATALOG_DB_FILE): Promise<{ fixture: Fixture; id: string }> {
   const fixture = await createPublished(page, { label });
-  const id = await placementId(CATALOG_DB_FILE, fixture.slug);
+  const id = await placementId(file, fixture.slug);
   await page.goto(`/admin/inventory/${id}`);
   await page.getByLabel("Open ended (no first day)").check();
   await page.getByLabel("Open ended (no last day)").check();
@@ -193,9 +193,9 @@ export async function createSellableWall(page: Page, label?: string): Promise<{ 
 }
 
 /** A published, eligible SCREEN with its unit capacity set (open ended). Returns the fixture and the placement id. */
-export async function createSellableScreen(page: Page, label?: string): Promise<{ fixture: Fixture; id: string }> {
+export async function createSellableScreen(page: Page, label?: string, file: string = CATALOG_DB_FILE): Promise<{ fixture: Fixture; id: string }> {
   const fixture = await createPublished(page, { label, format: "SCREEN" });
-  const id = await placementId(CATALOG_DB_FILE, fixture.slug);
+  const id = await placementId(file, fixture.slug);
   await page.goto(`/admin/inventory/${id}`);
   await page.locator("#cap-paid").fill("2");
   await page.locator("#cap-host").fill("0");
@@ -383,10 +383,10 @@ export async function addMembership(file: string, email: string, organizationId:
 }
 
 /** Staff drives a confirmed booking (page on the booking) to LIVE through the real admin forms. Synthetic data only. */
-export async function takeBookingLive(page: Page): Promise<void> {
+export async function takeBookingLive(page: Page, file: string = CATALOG_DB_FILE): Promise<void> {
   await recordPayment(page, "126500");
   await verifyFirstPayment(page);
-  await approveCreativeForBooking(page);
+  await approveCreativeForBooking(page, file);
   await page.locator("#s-window").fill("06:00 to 22:00 daily");
   await page.locator("#s-device").fill("SYN-PLAYLIST-1");
   await page.getByRole("button", { name: "Save schedule readiness" }).click();
